@@ -1,0 +1,53 @@
+# APK:plugin:SERIAL_COM — this machine's serial ports on the bus, one container.
+#     COMPOSE_PROFILES=instruments docker compose -f 'PODS/POD:THICK/plugin/plugin:SERIAL_COM/Docker/docker-compose.yml' up -d --build
+# Normally NOT started by hand: the Discovery Engine raises it when it sees a
+# real serial port in sysfs, and executes it when the last one is unplugged
+# (discovery/SRC/ENGINE/src/serial.rs). The image, the capability floor, the
+# broker variables and the volumes are the base service in
+# discovery/Docker/plugin-base.yml; this file says only what is THIS plugin's.
+
+# ONE PROJECT WITH THE REST (`apk-audio`), so the plugins clump with the node.
+name: apk-audio
+
+services:
+  # THE SERVICE NAME IS THE LAUNCHER'S KEY: the engine runs
+  # `docker compose up -d serial_com`, so this word and `launcher.register(
+  # "serial_com", …)` move together or not at all.
+  serial_com:
+    extends:
+      file: "../../../discovery/Docker/plugin-base.yml"
+      service: plugin-host
+    # The Python image: the watcher is a script, not a runner binary.
+    build:
+      target: plugins-python
+    image: apk-plugins-python:local
+    container_name: Plugin-SERIAL_COM
+    profiles: [instruments]
+    working_dir: "/opt/apk/BareMetal/Monitor Probes/SERIAL_COM"
+    command: ["python3", "serial_com.py", "--broker", "${APK_BAREMETAL_MQTT_HOST:-127.0.0.1}", "--port", "${APK_BAREMETAL_MQTT_PORT:-1883}"]
+    # NO `devices:` ENTRY, ON PURPOSE. It reads /sys (the host's, in any
+    # container) and never opens a port, so it needs no tty node — and a
+    # `devices:` entry naming an adapter that is not plugged in stops the
+    # container from starting at all. The host's /dev, read-only and beside
+    # the container's own, is only for the /dev/serial/by-id names. When this
+    # plugin learns to TALK to a port it gets `device_cgroup_rules` for
+    # ttyUSB (188), ttyACM (166) and ttyS (4) and `group_add: [dialout]`.
+    volumes:
+      - type: bind
+        source: /dev
+        target: /host-dev
+        read_only: true
+    environment:
+      APK_DEV_ROOT: /host-dev
+    # Not built on apk-plugin-runner, so there is no health file to read; the
+    # base check would report it unhealthy for ever.
+    healthcheck:
+      disable: true
+
+volumes:
+  # LOGGER STORAGE — owned by DATABSE:volume:Log STORAGE, which is up first.
+  apk-audio-logs:
+    name: apk-audio-logs
+    external: true
+  mac-lookup-cache:
+    name: apk-audio-mac-lookup-cache
