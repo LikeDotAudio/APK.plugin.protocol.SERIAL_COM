@@ -1,4 +1,4 @@
-# APK:plugin:SERIAL_COM — this machine's serial ports on the bus, one container.
+# PLUGIN:SERIAL_COM — this machine's serial ports on the bus, one container.
 #     COMPOSE_PROFILES=instruments docker compose -f 'PODS/POD:THICK/plugin/PLUGIN:SERIAL_COM/Docker/docker-compose.yml' up -d --build
 # Normally NOT started by hand: the Discovery Engine raises it when it sees a
 # real serial port in sysfs, and executes it when the last one is unplugged
