@@ -1,5 +1,5 @@
 # APK:plugin:SERIAL_COM — this machine's serial ports on the bus, one container.
-#     COMPOSE_PROFILES=instruments docker compose -f 'PODS/POD:THICK/plugin/plugin:SERIAL_COM/Docker/docker-compose.yml' up -d --build
+#     COMPOSE_PROFILES=instruments docker compose -f 'PODS/POD:THICK/plugin/PLUGIN:SERIAL_COM/Docker/docker-compose.yml' up -d --build
 # Normally NOT started by hand: the Discovery Engine raises it when it sees a
 # real serial port in sysfs, and executes it when the last one is unplugged
 # (discovery/SRC/ENGINE/src/serial.rs). The image, the capability floor, the
@@ -17,32 +17,38 @@ services:
     extends:
       file: "../../../discovery/Docker/plugin-base.yml"
       service: plugin-host
-    # The Python image: the watcher is a script, not a runner binary.
-    build:
-      target: plugins-python
-    image: apk-plugins-python:local
     container_name: Plugin-SERIAL_COM
+    command: ["apk-serial-com"]
     profiles: [instruments]
-    working_dir: "/opt/apk/BareMetal/Monitor Probes/SERIAL_COM"
-    command: ["python3", "serial_com.py", "--broker", "${APK_BAREMETAL_MQTT_HOST:-127.0.0.1}", "--port", "${APK_BAREMETAL_MQTT_PORT:-1883}"]
-    # NO `devices:` ENTRY, ON PURPOSE. It reads /sys (the host's, in any
-    # container) and never opens a port, so it needs no tty node — and a
-    # `devices:` entry naming an adapter that is not plugged in stops the
-    # container from starting at all. The host's /dev, read-only and beside
-    # the container's own, is only for the /dev/serial/by-id names. When this
-    # plugin learns to TALK to a port it gets `device_cgroup_rules` for
-    # ttyUSB (188), ttyACM (166) and ttyS (4) and `group_add: [dialout]`.
+    # NO `devices:` ENTRY AND NO CAPABILITY, ON PURPOSE. It reads /sys (the
+    # host's, in any container) and never opens a port, so it needs no tty
+    # node — and a `devices:` entry naming an adapter that is not plugged in
+    # stops the container from starting at all. When this plugin learns to
+    # TALK to a port it gets `device_cgroup_rules` for ttyUSB (188), ttyACM
+    # (166) and ttyS (4) and `group_add: [dialout]`.
     volumes:
+      # The host's /dev, read-only and beside the container's own, only for the
+      # udev names under /dev/serial/by-id and /dev/serial/by-path.
       - type: bind
         source: /dev
         target: /host-dev
         read_only: true
+      # The operator's names for adapters, read every pass (config.ini
+      # `aliases_file`). Bound from the stack's own SRC so an edit on the host
+      # is on the bus within one pass, with no rebuild. THE DIRECTORY, NOT THE
+      # FILE: a file bind pins one inode, and an editor that saves by rename
+      # (vim, sed -i) would leave the container reading the old one for ever.
+      # Read-only: nothing in the container writes it.
+      - type: bind
+        source: "../SRC/aliases"
+        target: /etc/apk/serial_com
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       APK_DEV_ROOT: /host-dev
-    # Not built on apk-plugin-runner, so there is no health file to read; the
-    # base check would report it unhealthy for ever.
-    healthcheck:
-      disable: true
+    # The healthcheck is the base service's: apk-plugin-runner writes the file
+    # apk-plugin-health reads.
 
 volumes:
   # LOGGER STORAGE — owned by DATABSE:volume:Log STORAGE, which is up first.

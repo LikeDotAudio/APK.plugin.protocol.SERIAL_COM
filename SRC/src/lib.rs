@@ -1,0 +1,479 @@
+// Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+// MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+//! `apkaudio-serial-com` — this machine's serial ports on the bus, and nothing
+//! opened.
+//!
+//! What runs in `Plugin-SERIAL_COM`, the container the Discovery Engine raises
+//! when it sees a real serial port in sysfs and executes when the last one is
+//! unplugged (`discovery/SRC/ENGINE/src/serial.rs`). Was `serial_com.py`; the
+//! topics, payloads and identities are the ones that script published.
+//!
+//! # What it does, and all it does
+//!
+//! Every `interval_s` it reads the ports out of sysfs ([`sysfs`]) and puts them
+//! on the bus, retained, QoS 1:
+//!
+//! ```text
+//! APK.audio/System/Protocols/serial_com/incoming/ports       ← the inventory
+//! APK.audio/System/Protocols/serial_com/incoming/port/{id}   ← one per port
+//! APK.audio/System/Protocols/serial_com/incoming/state       ← online | unavailable
+//! ```
+//!
+//! A port that is unplugged has its `port/{id}` topic ERASED (zero-length,
+//! retained), so the tree only ever describes what is plugged in now — the
+//! kernel removes the sysfs node the moment the cable comes out, so absence on
+//! the next read is proof, not silence. Nothing is said twice: a document goes
+//! out when it changes, and all of them again after every (re)connect, because
+//! a broker that lost its retained store lost the tree too.
+//!
+//! `state = online` is said on connect; `unavailable` is the runner's last will
+//! (`apk-plugin-runner`), which also owns `incoming/api`, the config, the self
+//! test and the telemetry.
+//!
+//! # What it does not do: open a port
+//!
+//! Opening a tty raises DTR, and DTR is the reset line of every Arduino-shaped
+//! board on a bench. Talking to a port is the next step, and it will be asked
+//! for, never done on sight.
+//!
+//! # Aliases
+//!
+//! An operator names an adapter in the aliases file (`aliases_file`), one
+//! `[port:<identity>]` section per adapter. It is read again on every pass, not
+//! compiled in, because it is edited while this runs; its keys named in
+//! `decoration_keys` ride along in that port's document.
+
+pub mod self_test;
+pub mod sysfs;
+
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+use sysfs::{Port, Roots};
+
+/// The module token — bus spelling, `[section]` in `config.ini`, compose
+/// service and the engine's launcher key alike.
+pub const TOKEN: &str = "serial_com";
+
+/// This crate's `config.ini`, compiled in — the same text the runner publishes.
+const CONFIG_INI: &str = include_str!("../config.ini");
+
+/// Everything tunable, from `config.ini`'s `[serial_com]` section with the
+/// environment on top. Read once at start; the aliases FILE it names is what
+/// is re-read.
+#[derive(Debug, Clone)]
+pub struct Settings {
+    pub interval: Duration,
+    pub roots: Roots,
+    pub aliases_file: PathBuf,
+    /// The `[port:*]` keys that are published with a port. Named in config so
+    /// the aliases file can grow a key without this crate learning its name.
+    pub decoration_keys: Vec<String>,
+}
+
+impl Settings {
+    /// `APK_PLUGIN_CONFIG` names a file that replaces the compiled-in
+    /// `config.ini` — the runner's own override, honoured here so the file the
+    /// runner publishes is the file this agent obeys.
+    pub fn load() -> Result<Self, String> {
+        let text = match std::env::var("APK_PLUGIN_CONFIG") {
+            Ok(path) => std::fs::read_to_string(&path).unwrap_or_else(|e| {
+                eprintln!("🛑 [{TOKEN}] APK_PLUGIN_CONFIG={path} did not read ({e}); using the compiled-in config.ini");
+                CONFIG_INI.to_string()
+            }),
+            Err(_) => CONFIG_INI.to_string(),
+        };
+        Self::from_ini(&text, |name| std::env::var(name).ok().filter(|v| !v.trim().is_empty()))
+    }
+
+    /// The same, from given text and a given environment — so a test can say both.
+    pub fn from_ini(text: &str, env: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let config = apk_plugin_runner::ini_to_json(text);
+        let section = config
+            .get(TOKEN)
+            .and_then(Value::as_object)
+            .ok_or_else(|| format!("config.ini has no [{TOKEN}] section"))?;
+        let key = |name: &str| -> Result<String, String> {
+            section
+                .get(name)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| format!("config.ini [{TOKEN}] has no `{name}`"))
+        };
+        // The environment names are serial_com.py's, so a compose file or a
+        // bench shell that set them keeps working.
+        let setting = |env_name: &str, name: &str| env(env_name).map(Ok).unwrap_or_else(|| key(name));
+
+        let seconds: f64 = key("interval_s")?
+            .parse()
+            .map_err(|e| format!("config.ini [{TOKEN}] interval_s: {e}"))?;
+        if !(seconds.is_finite() && seconds > 0.0) {
+            return Err(format!("config.ini [{TOKEN}] interval_s must be above zero, not {seconds}"));
+        }
+        Ok(Self {
+            interval: Duration::from_secs_f64(seconds),
+            roots: Roots {
+                sys: setting("APK_SYSFS_ROOT", "sysfs_root")?.into(),
+                dev: setting("APK_DEV_ROOT", "dev_root")?.into(),
+            },
+            aliases_file: setting("APK_SERIAL_ALIASES", "aliases_file")?.into(),
+            decoration_keys: key("decoration_keys")?
+                .split(',')
+                .map(|k| k.trim().to_string())
+                .filter(|k| !k.is_empty())
+                .collect(),
+        })
+    }
+}
+
+/// The aliases file as `{identity: {key: value}}`, keeping only the keys named
+/// in `decoration_keys`. A missing or unreadable file is no aliases, not an
+/// error: the ports are still worth publishing undecorated.
+pub fn read_aliases(text: &str, keys: &[String]) -> BTreeMap<String, BTreeMap<String, String>> {
+    let Value::Object(sections) = apk_plugin_runner::ini_to_json(text) else {
+        return BTreeMap::new();
+    };
+    sections
+        .into_iter()
+        .filter_map(|(name, body)| {
+            let identity = name.strip_prefix("port:")?.to_string();
+            let values = keys
+                .iter()
+                .filter_map(|k| body.get(k).and_then(Value::as_str).map(|v| (k.clone(), v.to_string())))
+                .collect();
+            Some((identity, values))
+        })
+        .collect()
+}
+
+/// `serial_com.py`'s topic segment: the four characters MQTT gives meaning to
+/// (and the space) become `_`; everything else in an identity is kept, so the
+/// topic still reads as the identity it came from.
+pub fn topic_segment(key: &str) -> String {
+    key.chars().map(|c| if matches!(c, '/' | '+' | '#' | ' ') { '_' } else { c }).collect()
+}
+
+fn incoming(leaf: &str) -> String {
+    format!("APK.audio/System/Protocols/{TOKEN}/incoming/{leaf}")
+}
+
+/// One port's retained document. A `BTreeMap` so the keys come out sorted —
+/// the order `json.dumps(sort_keys=True)` gave — whatever features the rest of
+/// the workspace turns on in `serde_json`.
+pub fn port_document(port: &Port, decoration: Option<&BTreeMap<String, String>>, host: &str) -> BTreeMap<String, Value> {
+    let mut doc: BTreeMap<String, Value> = BTreeMap::new();
+    doc.insert("name".into(), json!(port.name));
+    doc.insert("device".into(), json!(port.device));
+    doc.insert("driver".into(), json!(port.driver));
+    doc.insert("by_id".into(), json!(port.by_id));
+    doc.insert("by_path".into(), json!(port.by_path));
+    doc.insert("kind".into(), json!(port.kind()));
+    match &port.usb {
+        Some(u) => {
+            doc.insert("vid".into(), json!(u.vid));
+            doc.insert("pid".into(), json!(u.pid));
+            doc.insert("manufacturer".into(), json!(u.manufacturer));
+            doc.insert("product".into(), json!(u.product));
+            doc.insert("serial_number".into(), json!(u.serial_number));
+            doc.insert("location".into(), json!(u.location));
+            doc.insert("interface".into(), json!(u.interface));
+        }
+        None => {
+            doc.insert("uart_type".into(), json!(port.uart_type));
+        }
+    }
+    doc.insert("identity".into(), json!(port.identity));
+    doc.insert("identity_unique".into(), json!(port.identity_unique));
+    for (k, v) in decoration.into_iter().flatten() {
+        doc.insert(k.clone(), json!(v));
+    }
+    doc.insert("host".into(), json!(host));
+    doc
+}
+
+/// What has been said, so the next pass says only what changed.
+#[derive(Debug, Default)]
+pub struct Watcher {
+    /// identity → the payload last published for it.
+    published: BTreeMap<String, String>,
+    /// The last `ports` payload.
+    inventory: Option<String>,
+}
+
+impl Watcher {
+    /// Forget everything said — after a (re)connect, or a publish that did not
+    /// go out — so the next pass says it all again.
+    pub fn forget(&mut self) {
+        self.published.clear();
+        self.inventory = None;
+    }
+
+    /// The publications this pass owes, as `(topic, payload)`; an empty payload
+    /// is the retained erase of an unplugged port. Records them as said.
+    pub fn pass(&mut self, documents: &[(String, BTreeMap<String, Value>)], host: &str) -> Vec<(String, Vec<u8>)> {
+        let mut out = Vec::new();
+        for (key, doc) in documents {
+            let payload = Value::Object(doc.clone().into_iter().collect()).to_string();
+            if self.published.get(key) != Some(&payload) {
+                if !self.published.contains_key(key) {
+                    let what = ["alias", "product", "kind"]
+                        .iter()
+                        .find_map(|k| doc.get(*k).and_then(Value::as_str))
+                        .unwrap_or_default();
+                    println!("🔌 [{TOKEN}] {} — {what}", doc.get("device").and_then(Value::as_str).unwrap_or(key));
+                }
+                out.push((incoming(&format!("port/{}", topic_segment(key))), payload.clone().into_bytes()));
+                self.published.insert(key.clone(), payload);
+            }
+        }
+        let gone: Vec<String> =
+            self.published.keys().filter(|k| !documents.iter().any(|(d, _)| d == *k)).cloned().collect();
+        for key in gone {
+            println!("🔌 [{TOKEN}] unplugged: {key}");
+            out.push((incoming(&format!("port/{}", topic_segment(&key))), Vec::new()));
+            self.published.remove(&key);
+        }
+
+        let lines: Vec<Value> = documents
+            .iter()
+            .map(|(key, doc)| {
+                let field = |k: &str| doc.get(k).cloned().unwrap_or(Value::Null);
+                let line: BTreeMap<&str, Value> = BTreeMap::from([
+                    ("identity", json!(key)),
+                    ("device", field("device")),
+                    ("kind", field("kind")),
+                    ("alias", field("alias")),
+                    ("product", field("product")),
+                ]);
+                json!(line)
+            })
+            .collect();
+        let inventory: BTreeMap<&str, Value> =
+            BTreeMap::from([("host", json!(host)), ("count", json!(documents.len())), ("ports", json!(lines))]);
+        let inventory = json!(inventory).to_string();
+        if self.inventory.as_ref() != Some(&inventory) {
+            out.push((incoming("ports"), inventory.clone().into_bytes()));
+            self.inventory = Some(inventory);
+        }
+        out
+    }
+}
+
+/// Every port now, each with its document — read, decorated, stamped.
+pub fn survey(settings: &Settings, host: &str) -> Vec<(String, BTreeMap<String, Value>)> {
+    let aliases = std::fs::read_to_string(&settings.aliases_file)
+        .map(|text| read_aliases(&text, &settings.decoration_keys))
+        .unwrap_or_default();
+    sysfs::read_ports(&settings.roots)
+        .into_iter()
+        .map(|p| {
+            let doc = port_document(&p, aliases.get(&p.identity), host);
+            (p.identity, doc)
+        })
+        .collect()
+}
+
+/// The machine's name — the same UTS name `socket.gethostname()` returned.
+pub fn host_name() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .map(|s| s.trim().to_string())
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// Blocking agent loop — run on a dedicated thread by the runner.
+pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
+    let settings = match Settings::load() {
+        Ok(s) => s,
+        Err(why) => {
+            // Returning is a failure the runner turns into a restart, and a
+            // restart will not fix a config — but it is loud, which is the point.
+            eprintln!("🛑 [{TOKEN}] {why}");
+            return;
+        }
+    };
+    let host = host_name();
+    if !settings.aliases_file.is_file() {
+        eprintln!("⚠️  [{TOKEN}] no aliases file at {} — ports go out undecorated", settings.aliases_file.display());
+    }
+
+    // The client id serial_com.py used, so a broker ACL keyed on it still holds.
+    let mut options = rumqttc::MqttOptions::new(format!("APK_SerialCom_{host}"), mqtt_host, mqtt_port);
+    options.set_keep_alive(Duration::from_secs(30));
+    if let Some((username, password)) = apkaudio_contracts::broker_auth::credentials() {
+        options.set_credentials(username, password);
+    }
+    let (client, mut connection) = rumqttc::Client::new(options, 64);
+
+    // The session thread owns "am I connected" and "is this a fresh session";
+    // the watch loop reads both. A fresh session means say everything again.
+    let connected = Arc::new(AtomicBool::new(false));
+    let fresh = Arc::new(AtomicBool::new(false));
+    {
+        let (connected, fresh, client) = (connected.clone(), fresh.clone(), client.clone());
+        let (broker_host, broker_port) = (mqtt_host.to_string(), mqtt_port);
+        std::thread::spawn(move || {
+            let mut backoff = apkaudio_contracts::broker_backoff::Backoff::new();
+            for event in connection.iter() {
+                if event.is_err() {
+                    connected.store(false, Ordering::Relaxed);
+                }
+                let Some(event) = apkaudio_contracts::broker_backoff::step(TOKEN, &mut backoff, event, |e| {
+                    matches!(e, rumqttc::ConnectionError::ConnectionRefused(_))
+                }) else {
+                    continue;
+                };
+                if let rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) = event {
+                    println!("✅ [{TOKEN}] connected to {broker_host}:{broker_port}");
+                    let _ = client.try_publish(incoming("state"), rumqttc::QoS::AtLeastOnce, true, "online");
+                    fresh.store(true, Ordering::Relaxed);
+                    connected.store(true, Ordering::Relaxed);
+                }
+            }
+        });
+    }
+
+    println!(
+        "🔌 [{TOKEN}] watching {} every {:?}; aliases {}; broker {mqtt_host}:{mqtt_port}",
+        settings.roots.sys.display(),
+        settings.interval,
+        settings.aliases_file.display()
+    );
+    let mut watcher = Watcher::default();
+    loop {
+        apk_plugin_runner::tick();
+        if fresh.swap(false, Ordering::Relaxed) {
+            watcher.forget();
+        }
+        if connected.load(Ordering::Relaxed) {
+            for (topic, payload) in watcher.pass(&survey(&settings, &host), &host) {
+                if client.try_publish(topic, rumqttc::QoS::AtLeastOnce, true, payload).is_err() {
+                    // A full queue: nothing is known to be said, so say it all next pass.
+                    watcher.forget();
+                    break;
+                }
+            }
+        }
+        std::thread::sleep(settings.interval);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INI: &str = "[serial_com]\ninterval_s = 2\nsysfs_root = /sys\ndev_root = /host-dev\n\
+                       aliases_file = /etc/aliases.ini\ndecoration_keys = alias, emoji, baud\n";
+
+    fn uart(name: &str) -> Port {
+        let mut p = Port {
+            name: name.into(),
+            device: format!("/dev/{name}"),
+            driver: Some("serial".into()),
+            by_id: vec![],
+            by_path: vec![],
+            usb: None,
+            uart_type: Some(4),
+            identity: String::new(),
+            identity_unique: false,
+        };
+        (p.identity, p.identity_unique) = sysfs::identity(&p);
+        p
+    }
+
+    fn docs(ports: &[Port]) -> Vec<(String, BTreeMap<String, Value>)> {
+        ports.iter().map(|p| (p.identity.clone(), port_document(p, None, "bench"))).collect()
+    }
+
+    #[test]
+    fn settings_come_from_config_and_the_environment_wins() {
+        let s = Settings::from_ini(INI, |_| None).unwrap();
+        assert_eq!(s.interval, Duration::from_secs(2));
+        assert_eq!(s.roots.dev, PathBuf::from("/host-dev"));
+        assert_eq!(s.decoration_keys, ["alias", "emoji", "baud"]);
+        let s = Settings::from_ini(INI, |k| (k == "APK_SYSFS_ROOT").then(|| "/fake/sys".into())).unwrap();
+        assert_eq!(s.roots.sys, PathBuf::from("/fake/sys"));
+    }
+
+    #[test]
+    fn a_missing_key_is_said_not_defaulted() {
+        let err = Settings::from_ini("[serial_com]\ninterval_s = 2\n", |_| None).unwrap_err();
+        assert!(err.contains("sysfs_root"), "{err}");
+        assert!(Settings::from_ini("[other]\n", |_| None).is_err());
+        assert!(Settings::from_ini(&INI.replace("= 2", "= 0"), |_| None).is_err());
+    }
+
+    #[test]
+    fn the_shipped_config_ini_loads() {
+        Settings::from_ini(CONFIG_INI, |_| None).expect("config.ini is a complete [serial_com]");
+    }
+
+    #[test]
+    fn aliases_keep_only_the_decoration_keys() {
+        let text = "[mqtt]\nhost = x\n[port:usb:067b:23a3:BGA5]\nalias = DMM - TOP RIGHT\nemoji = 📟\n\
+                    connected_seconds = 2391\nbaud = 9600\n";
+        let keys: Vec<String> = ["alias", "emoji", "baud"].map(String::from).to_vec();
+        let a = read_aliases(text, &keys);
+        assert_eq!(a.len(), 1);
+        let d = &a["usb:067b:23a3:BGA5"];
+        assert_eq!(d["alias"], "DMM - TOP RIGHT");
+        assert_eq!(d["baud"], "9600");
+        assert!(!d.contains_key("connected_seconds"));
+    }
+
+    #[test]
+    fn a_topic_segment_keeps_the_identity_readable() {
+        assert_eq!(topic_segment("dev:/dev/ttyS0"), "dev:_dev_ttyS0");
+        assert_eq!(topic_segment("usb:067b:23a3:A B#+"), "usb:067b:23a3:A_B__");
+    }
+
+    #[test]
+    fn a_port_document_carries_what_serial_com_py_published() {
+        let mut deco = BTreeMap::new();
+        deco.insert("alias".to_string(), "Console".to_string());
+        let doc = port_document(&uart("ttyS0"), Some(&deco), "bench");
+        let keys: Vec<&str> = doc.keys().map(String::as_str).collect();
+        assert_eq!(
+            keys,
+            ["alias", "by_id", "by_path", "device", "driver", "host", "identity", "identity_unique", "kind", "name", "uart_type"]
+        );
+        assert_eq!(doc["kind"], "uart");
+        assert_eq!(doc["uart_type"], 4);
+    }
+
+    #[test]
+    fn a_pass_says_what_changed_and_erases_what_left() {
+        let mut w = Watcher::default();
+        let (s0, s4) = (uart("ttyS0"), uart("ttyS4"));
+
+        let first = w.pass(&docs(&[s0.clone(), s4.clone()]), "bench");
+        let topics: Vec<&str> = first.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(
+            topics,
+            [
+                "APK.audio/System/Protocols/serial_com/incoming/port/dev:_dev_ttyS0",
+                "APK.audio/System/Protocols/serial_com/incoming/port/dev:_dev_ttyS4",
+                "APK.audio/System/Protocols/serial_com/incoming/ports",
+            ]
+        );
+        let inventory: Value = serde_json::from_slice(&first[2].1).unwrap();
+        assert_eq!(inventory["count"], 2);
+        assert_eq!(inventory["host"], "bench");
+        assert_eq!(inventory["ports"][0]["identity"], "dev:/dev/ttyS0");
+        assert_eq!(inventory["ports"][0]["alias"], Value::Null);
+
+        assert!(w.pass(&docs(&[s0.clone(), s4.clone()]), "bench").is_empty(), "nothing changed, nothing said");
+
+        let unplug = w.pass(&docs(std::slice::from_ref(&s0)), "bench");
+        assert_eq!(unplug[0].0, "APK.audio/System/Protocols/serial_com/incoming/port/dev:_dev_ttyS4");
+        assert!(unplug[0].1.is_empty(), "an unplugged port is erased with a zero-length retained publish");
+        assert!(unplug[1].0.ends_with("/incoming/ports"));
+
+        w.forget();
+        assert_eq!(w.pass(&docs(&[s0]), "bench").len(), 2, "after a reconnect everything is said again");
+    }
+}

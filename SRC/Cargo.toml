@@ -1,0 +1,22 @@
+[package]
+name = "apkaudio-serial-com"
+version = "0.1.0"
+edition.workspace = true
+workspace = "../../../discovery/SRC"
+
+# sysfs reading only: nothing that opens a port, so no serial crate and no libc.
+[dependencies]
+# The container entry point in src/bin/apk-serial-com.rs, and its ini reader.
+apk-plugin-runner = { path = "../../../discovery/SRC/RUNNER" }
+apkaudio-contracts = { path = "../../../BareMetal/SRC/contracts/rust" }
+rumqttc = "0.24"
+serde_json = "1"
+
+[[bin]]
+name = "apk-serial-com"
+path = "src/bin/apk-serial-com.rs"
+
+# What `serial_com.py --list` was: the port documents, printed, no broker.
+[[bin]]
+name = "apk-serial-com-list"
+path = "src/bin/apk-serial-com-list.rs"
