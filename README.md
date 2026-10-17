@@ -9,7 +9,7 @@ SERIAL_COM (was RS232) — this machine's serial ports on the bus, and nothing o
 | **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.plugin.protocol.RS232.git) — crate `apkaudio-serial-com`, a member of the `discovery/SRC` workspace: `src/sysfs.rs` (the reader), `src/lib.rs` (settings, aliases, the publish loop), `src/self_test.rs` |
 | **Config** | `SRC/config.ini` `[serial_com]` — compiled in, published retained by the runner; `APK_PLUGIN_CONFIG` replaces it with a file |
 | **Aliases** | `SRC/aliases/aliases.ini` — `[port:<identity>]` sections, bind-mounted read-only at `/etc/apk/serial_com/` and re-read every pass, so an edit is live without a rebuild |
-| **Supervised by** | the Discovery Engine (`discovery/SRC/ENGINE/src/serial.rs`): a real serial port in sysfs raises it; unplugging the last one executes it |
+| **Supervised by** | the Discovery Engine (`DISCOVERY.Engine/SRC/ENGINE/src/serial.rs`): a real serial port in sysfs raises it; unplugging the last one executes it |
 | **Talks to** | nothing yet — it never opens a port (opening raises DTR, which resets Arduino-shaped boards) |
 
 ## How it is discovered

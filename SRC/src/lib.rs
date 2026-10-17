@@ -5,7 +5,7 @@
 //!
 //! What runs in `Plugin-SERIAL_COM`, the container the Discovery Engine raises
 //! when it sees a real serial port in sysfs and executes when the last one is
-//! unplugged (`discovery/SRC/ENGINE/src/serial.rs`). Was `serial_com.py`; the
+//! unplugged (`DISCOVERY.Engine/SRC/ENGINE/src/serial.rs`). Was `serial_com.py`; the
 //! topics, payloads and identities are the ones that script published.
 //!
 //! # What it does, and all it does

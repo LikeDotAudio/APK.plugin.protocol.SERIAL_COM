@@ -15,7 +15,7 @@
 //! driver is the one the kernel says is bound. The only spellings below are the
 //! kernel's and udev's own names for their directories — wire constants.
 //!
-//! The Discovery Engine reads the same tree (`discovery/SRC/ENGINE/src/serial.rs`)
+//! The Discovery Engine reads the same tree (`DISCOVERY.Engine/SRC/ENGINE/src/serial.rs`)
 //! to decide whether this plugin runs at all. The two are separate readers
 //! because the engine is a binary crate with nothing to link against; the VISA
 //! hunter's reader is hard-wired to `/sys` and sits inside a crate that brings

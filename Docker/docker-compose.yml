@@ -1,10 +1,10 @@
-# PLUGIN:SERIAL_COM — this machine's serial ports on the bus, one container.
-#     COMPOSE_PROFILES=instruments docker compose -f 'PODS/POD:THICK/plugin/PLUGIN:SERIAL_COM/Docker/docker-compose.yml' up -d --build
+# PLUGIN.SERIAL_COM — this machine's serial ports on the bus, one container.
+#     COMPOSE_PROFILES=instruments docker compose -f 'PODS/POD.THICK/PLUGINS/PLUGIN.SERIAL_COM/Docker/docker-compose.yml' up -d --build
 # Normally NOT started by hand: the Discovery Engine raises it when it sees a
 # real serial port in sysfs, and executes it when the last one is unplugged
-# (discovery/SRC/ENGINE/src/serial.rs). The image, the capability floor, the
+# (DISCOVERY.Engine/SRC/ENGINE/src/serial.rs). The image, the capability floor, the
 # broker variables and the volumes are the base service in
-# discovery/Docker/plugin-base.yml; this file says only what is THIS plugin's.
+# DISCOVERY.Engine/Docker/plugin-base.yml; this file says only what is THIS plugin's.
 
 # ONE PROJECT WITH THE REST (`apk-audio`), so the plugins clump with the node.
 name: apk-audio
@@ -15,7 +15,7 @@ services:
   # "serial_com", …)` move together or not at all.
   serial_com:
     extends:
-      file: "../../../discovery/Docker/plugin-base.yml"
+      file: "../../../DISCOVERY.Engine/Docker/plugin-base.yml"
       service: plugin-host
     container_name: Plugin-SERIAL_COM
     command: ["apk-serial-com"]
