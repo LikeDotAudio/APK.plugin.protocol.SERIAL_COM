@@ -98,9 +98,11 @@ repository's history (`a9a8a60`) for whoever builds the next step. The git remot
 - **Raised by need.** The plugin is not started by hand: the Discovery Engine raises it when a real serial port
   appears and executes it when the last one goes (`DISCOVERY.Engine/SRC/ENGINE/src/serial.rs`).
 
-**Next:** talking to a port on request. That needs `device_cgroup_rules` for ttyUSB/ttyACM/ttyS and
-`group_add: [dialout]` in the compose file — deliberately not granted until something uses it. Plans live only
-in `Documentation/🛣Roadmap/roadmap.htm` at the root of APK.audio; this one has no card there yet.
+- **No access granted ahead of a use.** The compose file has no `device_cgroup_rules` for ttyUSB/ttyACM/ttyS
+  and no `group_add: [dialout]`; they are added only with code that opens a port (`Docker/docker-compose.yml`).
+
+Plans (talking to a port on request among them) live only in `Documentation/🛣Roadmap/roadmap.htm` at the root
+of APK.audio, never here.
 
 ---
 
