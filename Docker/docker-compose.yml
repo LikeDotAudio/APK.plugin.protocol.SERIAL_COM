@@ -1,4 +1,5 @@
-# PLUGIN.SERIAL_COM — this machine's serial ports on the bus, one container.
+# PLUGIN.SERIAL_COM — this machine's serial ports on the bus, and one port
+# talked to when a request names it; one container.
 #     COMPOSE_PROFILES=instruments docker compose -f 'PODS/POD.THICK/PLUGINS/PLUGIN.SERIAL_COM/Docker/docker-compose.yml' up -d --build
 # Normally NOT started by hand: the Discovery Engine raises it when it sees a
 # real serial port in sysfs, and executes it when the last one is unplugged
@@ -26,19 +27,31 @@ services:
     # these with docker inspect, so its purpose and endpoint panes keep no list.
     labels:
       audio.apk.purpose: "This machine's serial ports on the bus"
-      audio.apk.purpose.what: "apk-serial-com on apk-plugins:local, reading /sys for every real serial port (USB adapters, CDC-ACM, onboard UARTs) and publishing each one retained under APK.audio/System/Protocols/serial_com/incoming/, with the alias its aliases file gives it. It never opens a port."
+      audio.apk.purpose.what: "apk-serial-com on apk-plugins:local, reading /sys for every real serial port (USB adapters, CDC-ACM, onboard UARTs) and publishing each one retained under APK.audio/System/Protocols/serial_com/incoming/, with the alias its aliases file gives it. It opens a port only for a request on outgoing/open that names it by a stable identity, with settings given or pinned (APK_SERIAL_SETTINGS) — never laddered — and answers on incoming/exchange, unretained."
       audio.apk.purpose.why: "The Discovery Engine raises it when a serial port is present and executes it when the last one is unplugged; its Serial tab shows the same ports beside every USB device."
     command: ["apk-serial-com"]
     profiles: [instruments]
-    # NO `devices:` ENTRY AND NO CAPABILITY, ON PURPOSE. It reads /sys (the
-    # host's, in any container) and never opens a port, so it needs no tty
-    # node — and a `devices:` entry naming an adapter that is not plugged in
-    # stops the container from starting at all. When this plugin learns to
-    # TALK to a port it gets `device_cgroup_rules` for ttyUSB (188), ttyACM
-    # (166) and ttyS (4) and `group_add: [dialout]`.
+    # TTY ACCESS, GRANTED WITH THE CODE THAT USES IT (PLAN-3426.01): a port is
+    # opened only for an `outgoing/open` request naming it (SRC/src/exchange.rs),
+    # through the host /dev bound below. The watch loop still opens nothing.
+    # `device_cgroup_rules`, NOT `devices:` — a `devices:` entry naming an
+    # adapter that is not plugged in stops the container from starting, and
+    # misses one plugged in later. ttyUSB (188) and ttyACM (166) whole; of
+    # ttyS (major 4) only minors 64–67 (ttyS0–3): 0–63 are the host's virtual
+    # consoles and stay out. Still no capability (plugin-base drops ALL).
+    device_cgroup_rules:
+      - "c 188:* rwm"
+      - "c 166:* rwm"
+      - "c 4:64 rwm"
+      - "c 4:65 rwm"
+      - "c 4:66 rwm"
+      - "c 4:67 rwm"
+    # The nodes are root:dialout 0660 on the host; the runner is uid 1000.
+    group_add: [dialout]
     volumes:
-      # The host's /dev, read-only and beside the container's own, only for the
-      # udev names under /dev/serial/by-id and /dev/serial/by-path.
+      # The host's /dev, read-only and beside the container's own: the udev
+      # names under /dev/serial/by-id and /dev/serial/by-path, and the node a
+      # requested exchange opens (a char device opens read-write on a ro mount).
       - type: bind
         source: /dev
         target: /host-dev
@@ -57,6 +70,14 @@ services:
           create_host_path: false
     environment:
       APK_DEV_ROOT: /host-dev
+      # LINE-SETTINGS PINS — `key=baud framing [flow]`, comma-separated; key is
+      # a USB adapter serial, a tty name or `*` (PLUGIN.VISA's meaning). A
+      # request without `settings` uses its port's pin; with neither it is
+      # refused, never laddered. EMPTY BY DEFAULT ON PURPOSE: unlike VISA's
+      # `*=9600 7E2`, which answers "how do I ask *IDN?", this plugin talks to
+      # anything (APR-5000s at 38400 8O1 among them), so a bench-wide guess
+      # would be a guess. Declare it on the host to pin.
+      APK_SERIAL_SETTINGS: ${APK_SERIAL_SETTINGS:-}
     # The healthcheck is the base service's: apk-plugin-runner writes the file
     # apk-plugin-health reads.
 

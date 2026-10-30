@@ -11,8 +11,11 @@
 //! WHAT A CHECK HERE MAY DO
 //!
 //! At [`Depth::Own`], nothing that leaves the process: the ladder is checked
-//! against a port built in memory, and the config against the copy compiled
-//! in. Reading the host's sysfs is [`Depth::Device`], so a self-depth run
+//! against a port built in memory, the config against the copy compiled in,
+//! and the request rules against a port that exists only in memory and a
+//! `/dev` root that does not exist — every request it makes is one the rules
+//! refuse before any open, and a check that got as far as an open would fail
+//! on the missing root, not touch a tty. Reading the host's sysfs is [`Depth::Device`], so a self-depth run
 //! records it `skipped` rather than quietly touching the machine.
 
 use apkaudio_contracts::self_test::{Check, Depth, Report};
@@ -53,6 +56,12 @@ pub fn self_test(depth: Depth) -> Report {
         Depth::Own,
         "an adapter with a serial is keyed by it, so its alias follows it into any socket",
         ladder(),
+    ));
+    report.record(Check::from_result(
+        "a_request_names_its_port_and_its_settings",
+        Depth::Own,
+        "a tty index and an unpinned port with no settings are refused before anything is opened",
+        request_rules(),
     ));
     // Only built when asked for: `record` would file it `skipped` anyway, but
     // the read would still have touched the host to be thrown away.
@@ -121,6 +130,39 @@ fn ladder() -> Result<(), String> {
     seen.push(rung(&port));
     let wanted = ["usb:067b:23a3:S1", "byid:usb-x-if00-port0", "usbloc:067b:23a3:1-6", "dev:/dev/ttyUSB0"];
     if seen == wanted { Ok(()) } else { Err(format!("the ladder climbed {seen:?}, not {wanted:?}")) }
+}
+
+/// The open-on-request rules, against a port that exists only in memory.
+/// Nothing here can reach a tty: each request is refused before `talk`.
+fn request_rules() -> Result<(), String> {
+    let port = crate::sysfs::Port {
+        name: "ttyUSB0".into(),
+        device: "/dev/ttyUSB0".into(),
+        driver: None,
+        by_id: vec!["/dev/serial/by-id/usb-self-test-if00-port0".into()],
+        by_path: vec![],
+        usb: Some(crate::sysfs::Usb { vid: Some("0000".into()), pid: Some("0000".into()), serial_number: Some("SELFTEST".into()), ..Default::default() }),
+        uart_type: None,
+        identity: "usb:0000:0000:SELFTEST".into(),
+        identity_unique: true,
+    };
+    let limits = crate::exchange::Limits {
+        default_timeout: std::time::Duration::from_millis(1),
+        max_timeout: std::time::Duration::from_millis(1),
+        max_bytes: 1,
+    };
+    let nowhere = std::path::Path::new("/nonexistent/apk-serial-com-self-test");
+    let ask = |request: &str, pins: &str| crate::exchange::answer(request.as_bytes(), std::slice::from_ref(&port), nowhere, pins, &limits);
+    let refused_for = |doc: serde_json::Value, why: &str| -> Result<(), String> {
+        match doc["error"].as_str() {
+            Some(e) if e.contains(why) => Ok(()),
+            _ => Err(format!("expected a refusal for `{why}`, got {doc}")),
+        }
+    };
+    refused_for(ask(r#"{"port":"ttyUSB0","send":"*IDN?\n","settings":"9600 7E2"}"#, ""), "tty index")?;
+    refused_for(ask(r#"{"port":"SELFTEST","send":"*IDN?\n"}"#, ""), "no settings")?;
+    refused_for(ask(r#"{"port":"SELFTEST","send":"*IDN?\n"}"#, "OTHER=9600 7E2"), "no settings")?;
+    Ok(())
 }
 
 fn sysfs_readable() -> Result<(), String> {

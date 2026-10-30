@@ -1,7 +1,7 @@
 // Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
-//! `apkaudio-serial-com` — this machine's serial ports on the bus, and nothing
-//! opened.
+//! `apkaudio-serial-com` — this machine's serial ports on the bus, and a port
+//! opened only when a request names it.
 //!
 //! What runs in `Plugin-SERIAL_COM`, the container the Discovery Engine raises
 //! when it sees a real serial port in sysfs and executes when the last one is
@@ -30,11 +30,16 @@
 //! (`apk-plugin-runner`), which also owns `incoming/api`, the config, the self
 //! test and the telemetry.
 //!
-//! # What it does not do: open a port
+//! # What it does on request, and never on sight: open a port
 //!
 //! Opening a tty raises DTR, and DTR is the reset line of every Arduino-shaped
-//! board on a bench. Talking to a port is the next step, and it will be asked
-//! for, never done on sight.
+//! board on a bench. So the watch loop above never opens anything; a port is
+//! opened only by [`exchange`], for one request on
+//! `…/serial_com/outgoing/open` that names it by a stable identity and with
+//! settings the request gives or the operator pinned (`APK_SERIAL_SETTINGS`).
+//! It is opened with `HUPCL` cleared ([`tty`]), sent to, read until a
+//! terminator or the timeout, closed, and the exchange published unretained
+//! on `…/serial_com/incoming/exchange`. No ladder: unknown settings are refused.
 //!
 //! # Aliases
 //!
@@ -43,8 +48,10 @@
 //! compiled in, because it is edited while this runs; its keys named in
 //! `decoration_keys` ride along in that port's document.
 
+pub mod exchange;
 pub mod self_test;
 pub mod sysfs;
+pub mod tty;
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -72,6 +79,12 @@ pub struct Settings {
     /// The `[port:*]` keys that are published with a port. Named in config so
     /// the aliases file can grow a key without this crate learning its name.
     pub decoration_keys: Vec<String>,
+    /// The operator's line-settings pins, `APK_SERIAL_SETTINGS`'s shape
+    /// (`key=baud framing [flow]`, comma-separated). Empty: no port is pinned,
+    /// and a request must carry its own settings.
+    pub serial_settings: String,
+    /// How long an exchange may listen, and how much it keeps.
+    pub limits: exchange::Limits,
 }
 
 impl Settings {
@@ -113,19 +126,32 @@ impl Settings {
         if !(seconds.is_finite() && seconds > 0.0) {
             return Err(format!("config.ini [{TOKEN}] interval_s must be above zero, not {seconds}"));
         }
-        Ok(Self {
-            interval: Duration::from_secs_f64(seconds),
-            roots: Roots {
-                sys: setting("APK_SYSFS_ROOT", "sysfs_root")?.into(),
-                dev: setting("APK_DEV_ROOT", "dev_root")?.into(),
-            },
-            aliases_file: setting("APK_SERIAL_ALIASES", "aliases_file")?.into(),
-            decoration_keys: key("decoration_keys")?
-                .split(',')
-                .map(|k| k.trim().to_string())
-                .filter(|k| !k.is_empty())
-                .collect(),
-        })
+        // In the order the keys are documented, so a missing one is named first.
+        let roots = Roots {
+            sys: setting("APK_SYSFS_ROOT", "sysfs_root")?.into(),
+            dev: setting("APK_DEV_ROOT", "dev_root")?.into(),
+        };
+        let aliases_file: PathBuf = setting("APK_SERIAL_ALIASES", "aliases_file")?.into();
+        let decoration_keys = key("decoration_keys")?
+            .split(',')
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+            .collect();
+        // The name PLUGIN.VISA gave it, so one declaration serves both.
+        let serial_settings = setting("APK_SERIAL_SETTINGS", "serial_settings")?;
+        let number = |name: &str| -> Result<u64, String> {
+            let n: u64 = key(name)?.parse().map_err(|e| format!("config.ini [{TOKEN}] {name}: {e}"))?;
+            if n == 0 { Err(format!("config.ini [{TOKEN}] {name} must be above zero")) } else { Ok(n) }
+        };
+        let limits = exchange::Limits {
+            default_timeout: Duration::from_millis(number("exchange_timeout_ms")?),
+            max_timeout: Duration::from_millis(number("exchange_timeout_max_ms")?),
+            max_bytes: number("exchange_max_bytes")? as usize,
+        };
+        if limits.default_timeout > limits.max_timeout {
+            return Err(format!("config.ini [{TOKEN}] exchange_timeout_ms is above exchange_timeout_max_ms"));
+        }
+        Ok(Self { interval: Duration::from_secs_f64(seconds), roots, aliases_file, decoration_keys, serial_settings, limits })
     }
 }
 
@@ -158,6 +184,10 @@ pub fn topic_segment(key: &str) -> String {
 
 fn incoming(leaf: &str) -> String {
     format!("APK.audio/System/Protocols/{TOKEN}/incoming/{leaf}")
+}
+
+fn outgoing(leaf: &str) -> String {
+    format!("APK.audio/System/Protocols/{TOKEN}/outgoing/{leaf}")
 }
 
 /// One port's retained document. A `BTreeMap` so the keys come out sorted —
@@ -309,6 +339,21 @@ pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
     }
     let (client, mut connection) = rumqttc::Client::new(options, 64);
 
+    // REQUESTS: the session thread hands each live `outgoing/open` to one
+    // worker, so a slow instrument never stalls the broker session, and two
+    // requests never hold ports at once. A full queue is refused, and said.
+    let (requests, inbox) = std::sync::mpsc::sync_channel::<Vec<u8>>(8);
+    {
+        let (client, settings) = (client.clone(), settings.clone());
+        std::thread::spawn(move || {
+            for payload in inbox {
+                let ports = sysfs::read_ports(&settings.roots);
+                let doc = exchange::answer(&payload, &ports, &settings.roots.dev, &settings.serial_settings, &settings.limits);
+                let _ = client.try_publish(incoming(exchange::LEAF_EXCHANGE), rumqttc::QoS::AtLeastOnce, false, doc.to_string());
+            }
+        });
+    }
+
     // The session thread owns "am I connected" and "is this a fresh session";
     // the watch loop reads both. A fresh session means say everything again.
     let connected = Arc::new(AtomicBool::new(false));
@@ -327,11 +372,25 @@ pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
                 }) else {
                     continue;
                 };
-                if let rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) = event {
-                    println!("✅ [{TOKEN}] connected to {broker_host}:{broker_port}");
-                    let _ = client.try_publish(incoming("state"), rumqttc::QoS::AtLeastOnce, true, "online");
-                    fresh.store(true, Ordering::Relaxed);
-                    connected.store(true, Ordering::Relaxed);
+                match event {
+                    rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) => {
+                        println!("✅ [{TOKEN}] connected to {broker_host}:{broker_port}");
+                        let _ = client.try_publish(incoming("state"), rumqttc::QoS::AtLeastOnce, true, "online");
+                        let _ = client.try_subscribe(outgoing(exchange::LEAF_OPEN), rumqttc::QoS::AtLeastOnce);
+                        fresh.store(true, Ordering::Relaxed);
+                        connected.store(true, Ordering::Relaxed);
+                    }
+                    rumqttc::Event::Incoming(rumqttc::Packet::Publish(p))
+                        if p.topic == outgoing(exchange::LEAF_OPEN) && exchange::is_request(p.retain) =>
+                    {
+                        if requests.try_send(p.payload.to_vec()).is_err() {
+                            let body: serde_json::Value = serde_json::from_slice(&p.payload).unwrap_or_default();
+                            let refused = json!({"id": body.get("id"), "port": body.get("port"), "ok": false,
+                                                 "error": "busy: too many requests waiting; nothing was opened"});
+                            let _ = client.try_publish(incoming(exchange::LEAF_EXCHANGE), rumqttc::QoS::AtLeastOnce, false, refused.to_string());
+                        }
+                    }
+                    _ => {}
                 }
             }
         });
@@ -367,7 +426,9 @@ mod tests {
     use super::*;
 
     const INI: &str = "[serial_com]\ninterval_s = 2\nsysfs_root = /sys\ndev_root = /host-dev\n\
-                       aliases_file = /etc/aliases.ini\ndecoration_keys = alias, emoji, baud\n";
+                       aliases_file = /etc/aliases.ini\ndecoration_keys = alias, emoji, baud\n\
+                       serial_settings =\nexchange_timeout_ms = 2000\nexchange_timeout_max_ms = 30000\n\
+                       exchange_max_bytes = 4096\n";
 
     fn uart(name: &str) -> Port {
         let mut p = Port {
@@ -395,8 +456,12 @@ mod tests {
         assert_eq!(s.interval, Duration::from_secs(2));
         assert_eq!(s.roots.dev, PathBuf::from("/host-dev"));
         assert_eq!(s.decoration_keys, ["alias", "emoji", "baud"]);
+        assert_eq!(s.serial_settings, "", "no pin unless one is declared");
+        assert_eq!(s.limits.default_timeout, Duration::from_secs(2));
         let s = Settings::from_ini(INI, |k| (k == "APK_SYSFS_ROOT").then(|| "/fake/sys".into())).unwrap();
         assert_eq!(s.roots.sys, PathBuf::from("/fake/sys"));
+        let s = Settings::from_ini(INI, |k| (k == "APK_SERIAL_SETTINGS").then(|| "*=9600 7E2".into())).unwrap();
+        assert_eq!(s.serial_settings, "*=9600 7E2");
     }
 
     #[test]
@@ -404,7 +469,9 @@ mod tests {
         let err = Settings::from_ini("[serial_com]\ninterval_s = 2\n", |_| None).unwrap_err();
         assert!(err.contains("sysfs_root"), "{err}");
         assert!(Settings::from_ini("[other]\n", |_| None).is_err());
-        assert!(Settings::from_ini(&INI.replace("= 2", "= 0"), |_| None).is_err());
+        assert!(Settings::from_ini(&INI.replace("= 2\n", "= 0\n"), |_| None).is_err());
+        assert!(Settings::from_ini(&INI.replace("exchange_max_bytes = 4096", ""), |_| None).is_err());
+        assert!(Settings::from_ini(&INI.replace("= 30000", "= 1000"), |_| None).is_err(), "default above the cap");
     }
 
     #[test]
