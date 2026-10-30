@@ -22,6 +22,12 @@ services:
       file: "../../../DISCOVERY.Engine/Docker/plugin-base.yml"
       service: plugin-host
     container_name: Plugin-SERIAL_COM
+    # WHAT THIS IS, said by the container itself (PLAN-3409.01): DockTor reads
+    # these with docker inspect, so its purpose and endpoint panes keep no list.
+    labels:
+      audio.apk.purpose: "This machine's serial ports on the bus"
+      audio.apk.purpose.what: "apk-serial-com on apk-plugins:local, reading /sys for every real serial port (USB adapters, CDC-ACM, onboard UARTs) and publishing each one retained under APK.audio/System/Protocols/serial_com/incoming/, with the alias its aliases file gives it. It never opens a port."
+      audio.apk.purpose.why: "The Discovery Engine raises it when a serial port is present and executes it when the last one is unplugged; its Serial tab shows the same ports beside every USB device."
     command: ["apk-serial-com"]
     profiles: [instruments]
     # NO `devices:` ENTRY AND NO CAPABILITY, ON PURPOSE. It reads /sys (the
