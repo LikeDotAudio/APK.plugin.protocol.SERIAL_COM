@@ -5,8 +5,8 @@ edition = "2024"
 # sysfs reading only: nothing that opens a port, so no serial crate and no libc.
 [dependencies]
 # The container entry point in src/bin/apk-serial-com.rs, and its ini reader.
-apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.1" }
-apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.1" }
+apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.3" }
+apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v0.3" }
 rumqttc = "0.24"
 serde_json = "1"
 
