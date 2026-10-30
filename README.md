@@ -2,6 +2,8 @@
 
 SERIAL_COM (was RS232) — this machine's serial ports on the bus, and nothing opened.
 
+**Wiki:** [Documentation/README.md](Documentation/README.md) — principles, architecture and delivery, each checked against the code.
+
 | | |
 |---|---|
 | **Recipe** | `Docker/docker-compose.yml` — service `serial_com`, container `Plugin-SERIAL_COM`, the default plugin image (`apk-plugins:local`), `command: ["apk-serial-com"]`, profile `instruments` |
