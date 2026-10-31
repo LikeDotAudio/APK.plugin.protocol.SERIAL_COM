@@ -31,7 +31,7 @@ root.
 
 ## Not automated
 
-* CI: `.github/workflows/ci.yml` calls `plugin-ci.yml@sdk-v0.5` (standalone build against the SDK tag — red until the next SDK tag carries `serial_settings`, see the audit); in the monorepo `cargo test -p apkaudio-serial-com` in `DISCOVERY.Engine/SRC`.
+* CI: `.github/workflows/ci.yml` calls `plugin-ci.yml@sdk-v0.5` (standalone build against `sdk-v0.6`: cargo green; the compose step waits on the SDK shipping plugin-volumes.yml); in the monorepo `cargo test -p apkaudio-serial-com` in `DISCOVERY.Engine/SRC`.
 * No release artefact or version: the image is built locally on each node (`up -d --build`).
 * The git remote still carries the old name (`APK.plugin.protocol.RS232`); nothing renames it.
 * `aliases.ini` is edited by hand on the node; there is no UI that writes it.
@@ -49,3 +49,4 @@ root.
 - **Shared plugin volumes** — the top-level `volumes:` copy is gone; `Docker/docker-compose.yml` `include:`s `DISCOVERY.Engine/Docker/plugin-volumes.yml` (W02). Verified: `docker compose config` byte-identical before/after; the engine aggregator still parses.
 
 Verified (round 3): `cargo test -p apkaudio-serial-com` in `DISCOVERY.Engine/SRC` — 30 pass.
+- **SDK pin verified** — `sdk-v0.6` (peer repin 0d11fdc) carries `serial_settings`, the mailbox leaves and the runner session: a standalone `git archive` tree tests green (30 pass).

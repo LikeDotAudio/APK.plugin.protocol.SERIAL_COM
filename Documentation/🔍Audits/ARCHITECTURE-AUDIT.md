@@ -32,9 +32,9 @@ Score key: 3 meets the standard · 2 minor gaps · 1 significant gaps · 0 absen
 1. GOOD — the hardware boundary is two adapters: [SRC/src/tty.rs](../../SRC/src/tty.rs) (only file using `libc`) and [SRC/src/sysfs.rs](../../SRC/src/sysfs.rs) (tested against a fixture tree with `by-id`/`by-path` links).
 2. GOOD — topics are built by `incoming()`/`outgoing()` in [SRC/src/lib.rs](../../SRC/src/lib.rs); the watch never opens a port, and an exchange without settings is refused rather than laddered ([SRC/config.ini](../../SRC/config.ini)).
 3. **Needs owner: rename the GitHub remote** `APK.plugin.protocol.RS232` → a SERIAL_COM name (GitHub keeps a redirect), then update the root `.gitmodules` URL and [SMOKE.md](../%F0%9F%A7%A9Manual%20and%20Artifacts/SMOKE.md). GitHub settings are the owner's.
-4. **Needs owner: tag releases** — crate `0.1.0` is untagged; publishing tags is the owner's.
+4. **Tag request: `serial-com-v0.1.0`** — crate `0.1.0` is untagged; the coordinator tags.
 
-5. **Needs owner: the next SDK tag.** `serial_settings`, the mailbox leaves (`LEAF_PORTS`…`module_port`), `session::Session` and `plugin-volumes.yml` are monorepo-only until the SDK is re-tagged, so the standalone plugin CI fails until then; the monorepo (engine `[patch]`) builds and tests it.
+5. **SDK `sdk-v0.6` pinned and green standalone** for cargo (30 tests from a `git archive` tree); the compose step of plugin CI still waits on the SDK carrying `docker/plugin-volumes.yml` (Waiting on owner, next SDK publish).
 6. Kept by design — compose `extends` by sibling path: the plugin-base design (plugin CI places the file where it looks).
 
 Delivered findings are recorded in [🌍Publishing/DELIVERY.md](../%F0%9F%8C%8DPublishing/DELIVERY.md).
