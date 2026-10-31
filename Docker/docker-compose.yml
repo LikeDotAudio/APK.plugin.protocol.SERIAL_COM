@@ -16,8 +16,11 @@ x-apk-plugin: true
 
 services:
   # THE SERVICE NAME IS THE LAUNCHER'S KEY: the engine runs
-  # `docker compose up -d serial_com`, so this word and `launcher.register(
-  # "serial_com", …)` move together or not at all.
+  # `docker compose up -d serial_com`. It is PUBLISHED as the label
+  # `audio.apk.launcher` below (audit 2026-10-30 #2) so the engine can read the
+  # key from this file instead of keeping a string equal by comment; the crate
+  # test `the_launcher_key_is_the_service_and_the_token` holds the service name,
+  # this label and `TOKEN` together.
   serial_com:
     extends:
       file: "../../../DISCOVERY.Engine/Docker/plugin-base.yml"
@@ -26,6 +29,7 @@ services:
     # WHAT THIS IS, said by the container itself (PLAN-3409.01): DockTor reads
     # these with docker inspect, so its purpose and endpoint panes keep no list.
     labels:
+      audio.apk.launcher: "serial_com"
       audio.apk.purpose: "This machine's serial ports on the bus"
       audio.apk.purpose.what: "apk-serial-com on apk-plugins:local, reading /sys for every real serial port (USB adapters, CDC-ACM, onboard UARTs) and publishing each one retained under APK.audio/System/Protocols/serial_com/incoming/, with the alias its aliases file gives it. It opens a port only for a request on outgoing/open that names it by a stable identity, with settings given or pinned (APK_SERIAL_SETTINGS) — never laddered — and answers on incoming/exchange, unretained."
       audio.apk.purpose.why: "The Discovery Engine raises it when a serial port is present and executes it when the last one is unplugged; its Serial tab shows the same ports beside every USB device."
@@ -71,7 +75,7 @@ services:
     environment:
       APK_DEV_ROOT: /host-dev
       # LINE-SETTINGS PINS — `key=baud framing [flow]`, comma-separated; key is
-      # a USB adapter serial, a tty name or `*` (PLUGIN.VISA's meaning). A
+      # a USB adapter serial, a tty name or `*` (apkaudio_contracts::serial_settings). A
       # request without `settings` uses its port's pin; with neither it is
       # refused, never laddered. EMPTY BY DEFAULT ON PURPOSE: unlike VISA's
       # `*=9600 7E2`, which answers "how do I ask *IDN?", this plugin talks to

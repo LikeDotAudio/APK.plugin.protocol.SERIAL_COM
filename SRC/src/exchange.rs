@@ -41,7 +41,7 @@
 //!   reason — it would re-open the port on every reconnect.
 
 use crate::sysfs::Port;
-use crate::tty::{self, Ask, Flow, LineSettings};
+use crate::tty::{self, Ask, LineSettings};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
@@ -67,51 +67,21 @@ pub fn is_request(retained: bool) -> bool {
     !retained
 }
 
-/// Parse `9600 7E2` or `9600 7E2 rtscts` — `APK_SERIAL_SETTINGS`'s shape, read
-/// the way `PLUGIN.VISA`'s `serial_hunter::parse_settings` reads it.
-pub fn parse_settings(text: &str) -> Option<LineSettings> {
-    let mut words = text.split_whitespace();
-    let baud: u32 = words.next()?.parse().ok()?;
-    let framing: Vec<char> = words.next()?.to_ascii_uppercase().chars().collect();
-    let (bits, parity, stop_bits) = match framing.as_slice() {
-        [b @ ('7' | '8'), p @ ('N' | 'E' | 'O'), s @ ('1' | '2')] => (*b as u8 - b'0', *p, *s as u8 - b'0'),
-        _ => return None,
-    };
-    let flow = match words.next().map(|w| w.to_ascii_lowercase()) {
-        None => Flow::None,
-        Some(w) if w == "none" => Flow::None,
-        Some(w) if w == "xonxoff" => Flow::XonXoff,
-        Some(w) if w == "rtscts" => Flow::RtsCts,
-        Some(_) => return None,
-    };
-    if words.next().is_some() {
-        return None;
-    }
-    Some(LineSettings { baud, bits, parity, stop_bits, flow })
-}
+/// Parse `9600 7E2` or `9600 7E2 rtscts` — the contract's parser, the one
+/// grammar `APK_SERIAL_SETTINGS` has (vectors: contracts/vectors/serial_settings.json).
+pub use apkaudio_contracts::serial_settings::parse_settings;
 
 /// The port's pin in `APK_SERIAL_SETTINGS`: comma-separated `key=settings`,
 /// the key a USB adapter serial, a bare tty name or `*`; the most specific
-/// wins (serial, then name, then `*`). The meaning `PLUGIN.VISA` gave it.
+/// wins (serial, then name, then `*`). The rule is the contract's
+/// (`SerialPins`); this only names the port and says what it could not read.
 pub fn pinned(spec: &str, port: &Port) -> Option<LineSettings> {
     let serial = port.usb.as_ref().and_then(|u| u.serial_number.as_deref()).unwrap_or("");
-    let (mut by_serial, mut by_name, mut by_default) = (None, None, None);
-    for entry in spec.split(',') {
-        let Some((key, value)) = entry.split_once('=') else { continue };
-        let key = key.trim().trim_start_matches("/dev/");
-        let Some(settings) = parse_settings(value) else {
-            eprintln!("🛑 [{}] APK_SERIAL_SETTINGS: cannot read `{}` — ignored", crate::TOKEN, entry.trim());
-            continue;
-        };
-        if !serial.is_empty() && key == serial {
-            by_serial = Some(settings);
-        } else if key == port.name {
-            by_name = Some(settings);
-        } else if key == "*" {
-            by_default = Some(settings);
-        }
+    let pins = apkaudio_contracts::serial_settings::SerialPins::parse(spec);
+    for bad in &pins.rejected {
+        eprintln!("🛑 [{}] APK_SERIAL_SETTINGS: cannot read `{}` — ignored", crate::TOKEN, bad);
     }
-    by_serial.or(by_name).or(by_default)
+    pins.for_port(&port.name, serial)
 }
 
 /// The one port `wanted` names by a stable identity, or why not.
@@ -275,6 +245,8 @@ pub fn answer(payload: &[u8], ports: &[Port], dev_root: &Path, pins: &str, limit
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[allow(unused_imports)]
+    use crate::tty::Flow;
     use crate::sysfs::{Roots, read_ports};
     use std::ffi::{c_char, c_int};
     use std::fs::{self, File};

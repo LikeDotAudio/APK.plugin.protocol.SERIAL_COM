@@ -27,38 +27,11 @@
 
 use std::time::Duration;
 
-/// Line settings: `9600 7E2`, `19200 8N1 rtscts` — the shape
-/// `APK_SERIAL_SETTINGS` spells (see [`crate::exchange::parse_settings`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LineSettings {
-    pub baud: u32,
-    /// 7 or 8.
-    pub bits: u8,
-    /// `N`, `E` or `O`.
-    pub parity: char,
-    /// 1 or 2.
-    pub stop_bits: u8,
-    pub flow: Flow,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Flow {
-    None,
-    XonXoff,
-    RtsCts,
-}
-
-impl LineSettings {
-    /// `9600 7E2 none` — read back by `parse_settings`.
-    pub fn label(&self) -> String {
-        let flow = match self.flow {
-            Flow::None => "none",
-            Flow::XonXoff => "xonxoff",
-            Flow::RtsCts => "rtscts",
-        };
-        format!("{} {}{}{} {flow}", self.baud, self.bits, self.parity, self.stop_bits)
-    }
-}
+/// Line settings: `9600 7E2`, `19200 8N1 rtscts` — the contract's type
+/// (`apkaudio_contracts::serial_settings`, audit 2026-10-30 #1), the one
+/// PLUGIN.VISA reads `APK_SERIAL_SETTINGS` into too. Re-exported so this
+/// crate's `tty::LineSettings` / `tty::Flow` paths keep working.
+pub use apkaudio_contracts::serial_settings::{Flow, LineSettings};
 
 /// One exchange: what to send, when to stop listening, and the modem lines.
 #[derive(Debug, Clone)]

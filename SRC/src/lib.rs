@@ -595,3 +595,21 @@ mod tests {
         assert_eq!(w.pass(&docs(&[s0]), "bench").len(), 2, "after a reconnect everything is said again");
     }
 }
+
+/// The launcher key is a published fact of the compose file, not a comment:
+/// the service the Discovery Engine raises, its `audio.apk.launcher` label and
+/// this crate's bus token are one word (audit 2026-10-30 #2).
+#[cfg(test)]
+mod launcher_key {
+    #[test]
+    fn the_launcher_key_is_the_service_and_the_token() {
+        let compose = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../Docker/docker-compose.yml"))
+            .expect("Docker/docker-compose.yml beside SRC/");
+        assert!(compose.contains(&format!("\n  {}:\n", super::TOKEN)), "no service named {}", super::TOKEN);
+        assert!(
+            compose.contains(&format!("audio.apk.launcher: \"{}\"", super::TOKEN)),
+            "the service does not publish audio.apk.launcher = {}",
+            super::TOKEN
+        );
+    }
+}

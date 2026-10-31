@@ -31,9 +31,17 @@ root.
 
 ## Not automated
 
-* No CI builds or tests it; the tests run by hand in the workspace.
+* CI: `.github/workflows/ci.yml` calls `plugin-ci.yml@sdk-v0.5` (standalone build against the SDK tag — red until the next SDK tag carries `serial_settings`, see the audit); in the monorepo `cargo test -p apkaudio-serial-com` in `DISCOVERY.Engine/SRC`.
 * No release artefact or version: the image is built locally on each node (`up -d --build`).
 * The git remote still carries the old name (`APK.plugin.protocol.RS232`); nothing renames it.
 * `aliases.ini` is edited by hand on the node; there is no UI that writes it.
 * No UI sends an `outgoing/open` request yet; it is asked from the bus (`mosquitto_pub`) or by another plugin.
 * No pin ships: `APK_SERIAL_SETTINGS` is set on the host by whoever knows a port's settings.
+
+## Delivered from the 2026-10-30 audit
+
+- **One `APK_SERIAL_SETTINGS` grammar** — `parse_settings`, `LineSettings` and `Flow` are now `apkaudio_contracts::serial_settings` (re-exported from `exchange.rs`/`tty.rs`); `exchange::pinned` resolves through the contract's `SerialPins` (serial > tty name > `*`) and only logs its `rejected` entries. PLUGIN.VISA reads the same module. Verified: `cargo test -p apkaudio-serial-com` in `DISCOVERY.Engine/SRC` — 29 pass, incl. the old grammar test against the shared parser. Standalone build needs the next SDK tag (Needs owner, see the audit). Part of the plugin image `apk-plugins:local` (Plugin-SERIAL_COM).
+- **Launcher key published** — the service carries `audio.apk.launcher: "serial_com"` (`Docker/docker-compose.yml`) and `launcher_key::the_launcher_key_is_the_service_and_the_token` fails when the service name, the label and `TOKEN` disagree. The engine reading the label instead of its `SERVICE` constant is DISCOVERY.Engine's change (handoff filed).
+- **CI pinned** — `.github/workflows/ci.yml` → `plugin-ci.yml@sdk-v0.5`.
+- **RP-10 connect state** (from the SDK/contracts audit) — already delivered by commit ea57358 (`listening` from the contract, not free-text `online`).
+- **Compose `extends` and volumes block** — Kept by design: the plugin-base design and compose's rule that top-level volumes do not travel through `extends` (written in the audit, finding 8).

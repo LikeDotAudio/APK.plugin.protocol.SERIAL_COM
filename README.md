@@ -94,7 +94,7 @@ answered `busy`.
 | `dev_root` | `APK_DEV_ROOT` | the host's `/dev`: the `serial/by-id` and `serial/by-path` names, and the node a requested exchange opens |
 | `aliases_file` | `APK_SERIAL_ALIASES` | the `[port:<identity>]` file |
 | `decoration_keys` | | which alias keys are published |
-| `serial_settings` | `APK_SERIAL_SETTINGS` | line-settings pins, `key=baud framing [flow]`; key = adapter serial, tty name or `*` (PLUGIN.VISA's meaning). Empty in config and compose: nothing pinned |
+| `serial_settings` | `APK_SERIAL_SETTINGS` | line-settings pins, `key=baud framing [flow]`; key = adapter serial, tty name or `*` (the contract's grammar, `apkaudio_contracts::serial_settings` — PLUGIN.VISA reads the same one). Empty in config and compose: nothing pinned |
 | `exchange_timeout_ms` | | how long an exchange listens when the request names no `timeout_ms` |
 | `exchange_timeout_max_ms` | | the longest a request may ask for |
 | `exchange_max_bytes` | | reading stops here, terminator or not |
