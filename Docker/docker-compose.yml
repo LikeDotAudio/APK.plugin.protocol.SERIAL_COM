@@ -35,6 +35,10 @@ services:
     # WHAT THIS IS, said by the container itself (PLAN-3409.01): DockTor reads
     # these with docker inspect, so its purpose and endpoint panes keep no list.
     labels:
+      # HOW THE DISCOVERY ENGINE RAISES IT (ROAD-3437 step 3A): its launch table
+      # is these two labels, equal to config.ini [serial_com] raise/serves (check.sh raise-labels).
+      audio.apk.raise: "on-sighting"
+      audio.apk.serves: "serial_com"
       audio.apk.launcher: "serial_com"
       audio.apk.purpose: "This machine's serial ports on the bus"
       audio.apk.purpose.what: "apk-serial-com on apk-plugins:local, reading /sys for every real serial port (USB adapters, CDC-ACM, onboard UARTs) and publishing each one retained under APK.audio/System/Protocols/serial_com/incoming/, with the alias its aliases file gives it. It opens a port only for a request on outgoing/open that names it by a stable identity, with settings given or pinned (APK_SERIAL_SETTINGS) — never laddered — and answers on incoming/exchange, unretained."
