@@ -39,6 +39,7 @@ root.
 * No pin ships: `APK_SERIAL_SETTINGS` is set on the host by whoever knows a port's settings.
 
 ## Delivered from the 2026-10-30 audit
+- **GitHub remote renamed** — `APK.plugin.protocol.RS232` → `APK.plugin.protocol.SERIAL_COM` (GitHub keeps a redirect) on 2026-10-31 with the owner's go-ahead; local origin updated; root `.gitmodules` URL update handed to the root owner.
 - **Release tag `serial-com-v0.1.0`** — pushed 2026-10-31 with the owner's go-ahead.
 
 - **One `APK_SERIAL_SETTINGS` grammar** — `parse_settings`, `LineSettings` and `Flow` are now `apkaudio_contracts::serial_settings` (re-exported from `exchange.rs`/`tty.rs`); `exchange::pinned` resolves through the contract's `SerialPins` (serial > tty name > `*`) and only logs its `rejected` entries. PLUGIN.VISA reads the same module. Verified: `cargo test -p apkaudio-serial-com` in `DISCOVERY.Engine/SRC` — 29 pass, incl. the old grammar test against the shared parser. Standalone build needs the next SDK tag (Needs owner, see the audit). Part of the plugin image `apk-plugins:local` (Plugin-SERIAL_COM).
