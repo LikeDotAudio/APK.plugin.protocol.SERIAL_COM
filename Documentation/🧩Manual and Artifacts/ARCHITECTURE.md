@@ -41,7 +41,7 @@ cargo test --manifest-path PODS/POD.THICK/PLUGINS/PLUGIN.SERIAL_COM/SRC/Cargo.to
 | [`SRC/src/sysfs.rs`](../../SRC/src/sysfs.rs) | `read_ports`: walks `/sys/class/tty`, skips empty 8250 slots, reads USB ancestry, driver, udev `by-id` / `by-path` names; `identity` |
 | [`SRC/src/lib.rs`](../../SRC/src/lib.rs) | `Settings`, `read_aliases`, `port_document`, `survey`, `Watcher`, `run_agent` (and its request worker) |
 | [`SRC/src/exchange.rs`](../../SRC/src/exchange.rs) | one request: `resolve` (stable identity → port), `parse_settings`, `pinned` (`APK_SERIAL_SETTINGS`), `answer` (the `incoming/exchange` document) |
-| [`SRC/src/tty.rs`](../../SRC/src/tty.rs) | the only open: `configure` (raw line, `HUPCL` cleared), `talk` (open, `TIOCEXCL`, DTR/RTS as asked, flush, send, read to terminator/timeout/cap, close); hand-declared termios FFI |
+| [`SRC/src/tty.rs`](../../SRC/src/tty.rs) | the only open: `configure` (raw line, `HUPCL` cleared), `talk` (open, `TIOCEXCL`, DTR/RTS as asked, flush, send, read to terminator/timeout/cap, close); termios/ioctl/poll from `libc` |
 | [`SRC/src/self_test.rs`](../../SRC/src/self_test.rs) | the self test the runner serves |
 | [`SRC/config.ini`](../../SRC/config.ini) | `[serial_com]`: `interval_s`, `sysfs_root`, `dev_root`, `aliases_file`, `decoration_keys`, `serial_settings`, `exchange_timeout_ms`, `exchange_timeout_max_ms`, `exchange_max_bytes` |
 

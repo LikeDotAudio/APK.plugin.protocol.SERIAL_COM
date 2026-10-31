@@ -8,9 +8,9 @@ The crate `apkaudio-serial-com` (`SRC/`) is a member of the plugin workspace
 `PODS/POD.THICK/DISCOVERY.Engine/SRC`: `cargo test -p apkaudio-serial-com` there, or standalone from the
 APK.audio root with `cargo test --manifest-path PODS/POD.THICK/PLUGINS/PLUGIN.SERIAL_COM/SRC/Cargo.toml`.
 The request tests (`open_on_request`) need `/dev/ptmx` — a pty pair stands in for a port, so no
-hardware is touched; the self test at `self` depth touches none either. The crate adds no dependency
-for the tty (`SRC/src/tty.rs` declares its termios calls), so the engine's `--locked` lockfile is
-unchanged by it. The binary `apk-serial-com` is
+hardware is touched; the self test at `self` depth touches none either. For the tty the crate depends
+on `libc` (`SRC/src/tty.rs`), already in the engine's `--locked` lockfile; the lock gains only the
+`apkaudio-serial-com -> libc` edge. The binary `apk-serial-com` is
 compiled with every other plugin into the shared image `apk-plugins:local` by
 [`DISCOVERY.Engine/Docker/Dockerfile`](../../../../DISCOVERY.Engine/Docker/Dockerfile) (target
 `plugins`; the build context is the APK.audio repo root). This repo has no Dockerfile.

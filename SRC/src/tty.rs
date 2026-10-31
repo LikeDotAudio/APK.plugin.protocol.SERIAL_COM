@@ -16,15 +16,14 @@
 //! flag can be passed to `open(2)` to stop it. DTR and RTS are then left alone
 //! unless the request names them, in which case they are set as named.
 //!
-//! WHY HAND-DECLARED FFI AND NOT THE `libc` CRATE
+//! THE FFI
 //!
-//! The image is built `--locked` from the Discovery Engine workspace's
-//! `Cargo.lock`, which lists this crate's dependencies; a new dependency edge
-//! is a lockfile change in another repository. The handful of calls below are
-//! POSIX functions std already links against, and the struct and constants are
-//! the Linux "asm-generic" ones shared by x86_64, aarch64, arm and riscv64 —
-//! wire constants, spelled once, here. Any other target builds a [`talk`] that
-//! refuses, rather than one that guesses a layout.
+//! The termios, ioctl and poll calls, the `struct termios` layout and the
+//! `Bnnn`/flag constants all come from the `libc` crate — the same one the
+//! engine, the runner and the other plugins already link — so every Linux
+//! target libc describes (x86_64, aarch64, arm, riscv64, powerpc, mips, ...)
+//! gets its own correct layout. Only non-Linux builds refuse to open a port:
+//! the baud table below names Linux-only rates.
 
 use std::time::Duration;
 
@@ -86,137 +85,59 @@ pub struct Heard {
     pub elapsed: Duration,
 }
 
-#[cfg(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "arm", target_arch = "riscv64")
-))]
+#[cfg(target_os = "linux")]
 mod sys {
-    use std::ffi::{c_int, c_short, c_uint, c_ulong};
-
-    /// `struct termios` as glibc and musl lay it out on these targets.
-    #[repr(C)]
-    #[derive(Debug, Clone, Copy)]
-    pub struct Termios {
-        pub c_iflag: c_uint,
-        pub c_oflag: c_uint,
-        pub c_cflag: c_uint,
-        pub c_lflag: c_uint,
-        pub c_line: u8,
-        pub c_cc: [u8; 32],
-        pub c_ispeed: c_uint,
-        pub c_ospeed: c_uint,
-    }
-
-    #[repr(C)]
-    pub struct PollFd {
-        pub fd: c_int,
-        pub events: c_short,
-        pub revents: c_short,
-    }
-
-    unsafe extern "C" {
-        pub fn tcgetattr(fd: c_int, t: *mut Termios) -> c_int;
-        pub fn tcsetattr(fd: c_int, action: c_int, t: *const Termios) -> c_int;
-        pub fn cfsetispeed(t: *mut Termios, speed: c_uint) -> c_int;
-        pub fn cfsetospeed(t: *mut Termios, speed: c_uint) -> c_int;
-        pub fn tcflush(fd: c_int, queue: c_int) -> c_int;
-        pub fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
-        pub fn poll(fds: *mut PollFd, n: c_ulong, timeout_ms: c_int) -> c_int;
-    }
-
-    // asm-generic/termbits.h — octal, as the header spells them.
-    pub const IGNBRK: c_uint = 0o1;
-    pub const BRKINT: c_uint = 0o2;
-    pub const PARMRK: c_uint = 0o10;
-    pub const INPCK: c_uint = 0o20;
-    pub const ISTRIP: c_uint = 0o40;
-    pub const INLCR: c_uint = 0o100;
-    pub const IGNCR: c_uint = 0o200;
-    pub const ICRNL: c_uint = 0o400;
-    pub const IXON: c_uint = 0o2000;
-    pub const IXANY: c_uint = 0o4000;
-    pub const IXOFF: c_uint = 0o10000;
-    pub const OPOST: c_uint = 0o1;
-    pub const CSIZE: c_uint = 0o60;
-    pub const CS7: c_uint = 0o40;
-    pub const CS8: c_uint = 0o60;
-    pub const CSTOPB: c_uint = 0o100;
-    pub const CREAD: c_uint = 0o200;
-    pub const PARENB: c_uint = 0o400;
-    pub const PARODD: c_uint = 0o1000;
-    pub const HUPCL: c_uint = 0o2000;
-    pub const CLOCAL: c_uint = 0o4000;
-    pub const CRTSCTS: c_uint = 0o20000000000;
-    pub const ISIG: c_uint = 0o1;
-    pub const ICANON: c_uint = 0o2;
-    pub const ECHO: c_uint = 0o10;
-    pub const ECHONL: c_uint = 0o100;
-    pub const IEXTEN: c_uint = 0o100000;
-    pub const VTIME: usize = 5;
-    pub const VMIN: usize = 6;
-    pub const TCSANOW: c_int = 0;
-    pub const TCIOFLUSH: c_int = 2;
-    // asm-generic/ioctls.h
-    pub const TIOCEXCL: c_ulong = 0x540C;
-    pub const TIOCMBIS: c_ulong = 0x5416;
-    pub const TIOCMBIC: c_ulong = 0x5417;
-    pub const TIOCM_DTR: c_int = 0x002;
-    pub const TIOCM_RTS: c_int = 0x004;
-    pub const POLLIN: c_short = 0x001;
-    pub const POLLOUT: c_short = 0x004;
-    // asm-generic/fcntl.h
-    pub const O_NOCTTY: c_int = 0o400;
-    pub const O_NONBLOCK: c_int = 0o4000;
+    pub use libc::{
+        cfsetispeed, cfsetospeed, ioctl, poll, pollfd as PollFd, speed_t, tcflush, tcgetattr, tcsetattr, termios as Termios, BRKINT,
+        CLOCAL, CREAD, CRTSCTS, CS7, CS8, CSIZE, CSTOPB, ECHO, ECHONL, HUPCL, ICANON, ICRNL, IEXTEN, IGNBRK, IGNCR, INLCR, INPCK, ISIG,
+        ISTRIP, IXANY, IXOFF, IXON, OPOST, O_NOCTTY, O_NONBLOCK, PARENB, PARMRK, PARODD, POLLIN, POLLOUT, TCIOFLUSH, TCSANOW, TIOCEXCL,
+        TIOCMBIC, TIOCMBIS, TIOCM_DTR, TIOCM_RTS, VMIN, VTIME,
+    };
 
     /// The `Bnnn` constant for a baud rate; `None` is a rate the kernel's
     /// fixed table does not carry, refused rather than rounded.
-    pub fn speed(baud: u32) -> Option<c_uint> {
+    pub fn speed(baud: u32) -> Option<speed_t> {
+        use libc::*;
         Some(match baud {
-            50 => 0o1,
-            75 => 0o2,
-            110 => 0o3,
-            134 => 0o4,
-            150 => 0o5,
-            200 => 0o6,
-            300 => 0o7,
-            600 => 0o10,
-            1200 => 0o11,
-            1800 => 0o12,
-            2400 => 0o13,
-            4800 => 0o14,
-            9600 => 0o15,
-            19200 => 0o16,
-            38400 => 0o17,
-            57600 => 0o10001,
-            115200 => 0o10002,
-            230400 => 0o10003,
-            460800 => 0o10004,
-            500000 => 0o10005,
-            576000 => 0o10006,
-            921600 => 0o10007,
-            1000000 => 0o10010,
-            1152000 => 0o10011,
-            1500000 => 0o10012,
-            2000000 => 0o10013,
-            2500000 => 0o10014,
-            3000000 => 0o10015,
-            3500000 => 0o10016,
-            4000000 => 0o10017,
+            50 => B50,
+            75 => B75,
+            110 => B110,
+            134 => B134,
+            150 => B150,
+            200 => B200,
+            300 => B300,
+            600 => B600,
+            1200 => B1200,
+            1800 => B1800,
+            2400 => B2400,
+            4800 => B4800,
+            9600 => B9600,
+            19200 => B19200,
+            38400 => B38400,
+            57600 => B57600,
+            115200 => B115200,
+            230400 => B230400,
+            460800 => B460800,
+            500000 => B500000,
+            576000 => B576000,
+            921600 => B921600,
+            1000000 => B1000000,
+            1152000 => B1152000,
+            1500000 => B1500000,
+            2000000 => B2000000,
+            2500000 => B2500000,
+            3000000 => B3000000,
+            3500000 => B3500000,
+            4000000 => B4000000,
             _ => return None,
         })
     }
 }
 
-#[cfg(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "arm", target_arch = "riscv64")
-))]
+#[cfg(target_os = "linux")]
 pub use imp::{configure, talk, wait_readable};
 
-#[cfg(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "arm", target_arch = "riscv64")
-))]
+#[cfg(target_os = "linux")]
 mod imp {
     use super::sys::*;
     use super::{Ask, Flow, Heard, LineSettings};
@@ -411,18 +332,12 @@ mod imp {
 }
 
 /// Any other target: no layout is guessed, so no port is opened.
-#[cfg(not(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "arm", target_arch = "riscv64")
-)))]
+#[cfg(not(target_os = "linux"))]
 pub fn talk(_node: &std::path::Path, _settings: &LineSettings, _ask: &Ask) -> Result<Heard, String> {
-    Err("this build cannot open a tty: its termios layout is only spelled for Linux x86_64/aarch64/arm/riscv64".into())
+    Err("this build cannot open a tty: its serial support is Linux-only".into())
 }
 
-#[cfg(not(all(
-    target_os = "linux",
-    any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "arm", target_arch = "riscv64")
-)))]
+#[cfg(not(target_os = "linux"))]
 pub fn wait_readable(_fd: i32, _wait: Duration) -> bool {
     false
 }

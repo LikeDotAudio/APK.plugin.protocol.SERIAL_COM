@@ -9,7 +9,7 @@ rules live in the root: [A frame may not write to hardware](../../../../../../Do
 | Principle | Kept by |
 |---|---|
 | **Look, never open on sight.** The watch reads sysfs and the `/dev/serial/by-*` names only; a tty is opened only for an `outgoing/open` request that names it, because opening raises DTR and resets Arduino-shaped boards. A retained request is a replay and is ignored. | [`SRC/src/sysfs.rs`](../../SRC/src/sysfs.rs) `read_ports` (`:141`); [`SRC/src/exchange.rs`](../../SRC/src/exchange.rs) `answer` (`:210`), `is_request` (`:66`); test `no_request_opens_nothing`. |
-| **An open does not reset a board.** `HUPCL` is cleared in the same `tcsetattr` that sets the line, so the close leaves DTR up and the next open makes no edge; DTR and RTS are touched only when the request names them. | [`SRC/src/tty.rs`](../../SRC/src/tty.rs) `configure` (`:236`), `talk` (`:298`); test `open_on_request_configures_raw_7e2_with_hupcl_cleared`. |
+| **An open does not reset a board.** `HUPCL` is cleared in the same `tcsetattr` that sets the line, so the close leaves DTR up and the next open makes no edge; DTR and RTS are touched only when the request names them. | [`SRC/src/tty.rs`](../../SRC/src/tty.rs) `configure` (`:157`), `talk` (`:219`); test `open_on_request_configures_raw_7e2_with_hupcl_cleared`. |
 | **Unknown settings are refused, not guessed.** Settings come from the request or the port's `APK_SERIAL_SETTINGS` pin; with neither, nothing is opened. There is no ladder: a wrong-baud `*IDN?` is a command error to a meter. | `exchange::answer`, `exchange::pinned` (`:96`); test `an_unpinned_port_with_no_settings_is_refused`. |
 | **A port is named by what it is, not where it landed.** By-id name, adapter serial or identity; a `ttyN` index is refused (a fixed UART's `dev:` identity, which cannot move, is accepted). | `exchange::resolve` (`:118`); test `a_tty_index_is_not_an_identity`. |
 | **An exchange is a sample.** The answer goes out on `incoming/exchange` unretained, refusals included, so the asker always learns why and a later reader is not handed an old reply. | `run_agent`'s request worker, [`SRC/src/lib.rs`](../../SRC/src/lib.rs) (`:319`). |
@@ -27,8 +27,8 @@ rules live in the root: [A frame may not write to hardware](../../../../../../Do
 * **The first open after a plug still raises DTR once.** Linux raises DTR and RTS in `open(2)`
   itself; `HUPCL` only governs the close. Until something has opened the port with `HUPCL` cleared,
   an Arduino-shaped board on it resets on its first requested exchange (`SRC/src/tty.rs` header).
-* **termios is declared by hand, not taken from `libc`.** The image builds `--locked` from the engine
-  workspace's lockfile, so `SRC/src/tty.rs` spells the asm-generic struct and constants for Linux
-  x86_64/aarch64/arm/riscv64; any other target builds a `talk` that refuses.
+* **termios comes from `libc`, Linux only.** `SRC/src/tty.rs` takes the struct, calls and constants
+  from the `libc` crate the engine lockfile already carries, so every Linux architecture gets its own
+  layout; a non-Linux build gets a `talk` that refuses (the baud table names Linux-only rates).
 * **A missing config key restarts the container** rather than holding still: `run_agent` returns,
   the runner exits non-zero and Docker restarts it — loud, but a restart cannot fix a config.
