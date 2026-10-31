@@ -1,0 +1,16 @@
+# Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+# MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+#
+# ABSORB THE FIRST-OPEN DTR RESET AT PLUG-IN (LOOSE-serial-first-open-dtr).
+# Linux raises DTR in open(2), and with HUPCL set (the default) drops it on the
+# last close; an Arduino-shaped board resets on that edge. PLUGIN.SERIAL_COM
+# clears HUPCL on every open it makes, but the FIRST open after a plug still
+# raises the line once. This rule makes that first open happen here, at the
+# moment the board is powering up and resetting anyway: stty opens the port,
+# clears HUPCL and closes it, leaving DTR up — so the plugin's later opens find
+# no edge and reset nothing.
+#
+# Install (host, once):  sudo install -m 0644 host/99-apk-serial-nohupcl.rules /etc/udev/rules.d/
+#                        sudo udevadm control --reload
+# USB serial adapters only (ttyUSB / ttyACM); onboard UARTs are left alone.
+ACTION=="add", SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*|ttyACM[0-9]*", RUN+="/bin/stty -F /dev/%k -hupcl"

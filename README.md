@@ -159,3 +159,13 @@ of APK.audio, never here.
 <!-- wiki:smoke -->
 **Smoke test** — ✅ PASS 2/2 since 2026-10-30 12:51 EDT — [results](Documentation/%F0%9F%A7%A9Manual%20and%20Artifacts/SMOKE.md)
 <!-- /wiki:smoke -->
+
+## Host setup: no reset on the first open
+
+Install the udev rule once so a USB serial adapter's first open does not reset an Arduino-shaped
+board (it clears `HUPCL` as the adapter appears):
+
+```
+sudo install -m 0644 host/99-apk-serial-nohupcl.rules /etc/udev/rules.d/
+sudo udevadm control --reload
+```

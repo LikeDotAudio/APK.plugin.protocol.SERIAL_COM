@@ -27,6 +27,9 @@ rules live in the root: [A frame may not write to hardware](../../../../../../Do
 * **The first open after a plug still raises DTR once.** Linux raises DTR and RTS in `open(2)`
   itself; `HUPCL` only governs the close. Until something has opened the port with `HUPCL` cleared,
   an Arduino-shaped board on it resets on its first requested exchange (`SRC/src/tty.rs` header).
+  `host/99-apk-serial-nohupcl.rules` absorbs it: installed once on the host, udev runs
+  `stty -F /dev/%k -hupcl` as a USB adapter appears — the moment the board is resetting from power
+  anyway — so DTR stays up and the plugin's first open finds no edge.
 * **termios comes from `libc`, Linux only.** `SRC/src/tty.rs` takes the struct, calls and constants
   from the `libc` crate the engine lockfile already carries, so every Linux architecture gets its own
   layout; a non-Linux build gets a `talk` that refuses (the baud table names Linux-only rates).
