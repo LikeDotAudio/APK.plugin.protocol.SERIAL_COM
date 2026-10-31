@@ -44,7 +44,7 @@ Any port present is the "traffic" that raises `Plugin-SERIAL_COM`.
 | `APK.audio/System/Protocols/serial_com/incoming/port/<identity>` | yes | one port in full — erased (zero-length) when unplugged |
 | `APK.audio/System/Protocols/serial_com/outgoing/open` | **no** (a retained one is ignored) | a request: `{port, send, settings?, terminator?, timeout_ms?, dtr?, rts?, id?}` — see *Talking to a port* |
 | `APK.audio/System/Protocols/serial_com/incoming/exchange` | **no** | the answer to one request: `{id, port, identity, device, settings, settings_from, sent, received, received_hex, terminated, full, elapsed_ms, ok}`, or `{id, port, ok: false, error}` |
-| `APK.audio/System/Protocols/serial_com/incoming/state` | yes | `online` on connect / `unavailable` (the runner's last will) |
+| `APK.audio/System/Protocols/serial_com/incoming/state` | yes | `listening` on connect (`agent_state::AgentReport`, also on `Agent/state`, `detail`, `interface`) / `unavailable` (the runner's last will) |
 | `APK.audio/System/Protocols/serial_com/incoming/api` | yes | the shared plugin self-description (`GET /plugins`), from the runner |
 | `APK.audio/System/Protocols/serial_com/config` | yes | `config.ini` as loaded, from the runner |
 

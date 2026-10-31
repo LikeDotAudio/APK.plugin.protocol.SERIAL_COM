@@ -16,7 +16,7 @@
 //! ```text
 //! APK.audio/System/Protocols/serial_com/incoming/ports       ← the inventory
 //! APK.audio/System/Protocols/serial_com/incoming/port/{id}   ← one per port
-//! APK.audio/System/Protocols/serial_com/incoming/state       ← online | unavailable
+//! APK.audio/System/Protocols/serial_com/incoming/state       ← listening | unavailable
 //! ```
 //!
 //! A port that is unplugged has its `port/{id}` topic ERASED (zero-length,
@@ -26,7 +26,10 @@
 //! out when it changes, and all of them again after every (re)connect, because
 //! a broker that lost its retained store lost the tree too.
 //!
-//! `state = online` is said on connect; `unavailable` is the runner's last will
+//! `state = listening` is said on connect, with `Agent/state`, `detail` and
+//! `interface` beside it, through `apkaudio_contracts::agent_state::AgentReport`
+//! (its words are `AGENT_STATES`; a free-text `online` is not one of them —
+//! RP-10). `unavailable` is the runner's last will
 //! (`apk-plugin-runner`), which also owns `incoming/api`, the config, the self
 //! test and the telemetry.
 //!
@@ -182,6 +185,17 @@ pub fn topic_segment(key: &str) -> String {
     key.chars().map(|c| if matches!(c, '/' | '+' | '#' | ' ') { '_' } else { c }).collect()
 }
 
+/// The mailbox leaves this agent owns beyond the runner's: `incoming/ports`,
+/// `incoming/port/{identity}`, `incoming/exchange` and `outgoing/open`.
+///
+/// STILL SPELLED HERE, AND ON PURPOSE UNTIL THE CONTRACT GROWS THEM (RP-07,
+/// LOOSE-sdk-plugin-serial-com): `apkaudio_contracts::baremetal_io` declares
+/// none of these leaves (`INCOMING_RETAINED` / `INCOMING_SAMPLED` /
+/// `OUTGOING_ONESHOT`), so `module_incoming`/`module_outgoing` refuse them, and
+/// `port/{identity}` is two levels whose identity keeps `:` (`dev:_dev_ttyS0`),
+/// which `topics::is_segment` refuses too. Every leaf the contract DOES declare
+/// (`state`, `detail`, `interface`) goes through it — see
+/// `agent_state_publications`.
 fn incoming(leaf: &str) -> String {
     format!("APK.audio/System/Protocols/{TOKEN}/incoming/{leaf}")
 }
@@ -315,6 +329,20 @@ pub fn host_name() -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
+/// What this agent says about itself on connect: `listening`, from the
+/// contract's `AgentReport`, never a free-text word. Empty only if the token
+/// stopped being a segment, which `self_test` would already have failed on.
+pub fn agent_state_publications(settings: &Settings) -> Vec<(String, Vec<u8>, bool)> {
+    let detail = format!("watching {} every {:?}", settings.roots.sys.display(), settings.interval);
+    match apkaudio_contracts::agent_state::AgentReport::listening(TOKEN, &detail).and_then(|r| r.publications()) {
+        Ok(entries) => entries,
+        Err(e) => {
+            eprintln!("⚠️  [{TOKEN}] agent state not publishable: {e:?}");
+            Vec::new()
+        }
+    }
+}
+
 /// Blocking agent loop — run on a dedicated thread by the runner.
 pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
     let settings = match Settings::load() {
@@ -354,12 +382,17 @@ pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
         });
     }
 
+    // The agent's state, in the contract's words (RP-10): `listening` on every
+    // (re)connect, on `incoming/state` and `Agent/state` with their retain
+    // flags from the contract. The runner's will says `unavailable`.
+    let state = agent_state_publications(&settings);
+
     // The session thread owns "am I connected" and "is this a fresh session";
     // the watch loop reads both. A fresh session means say everything again.
     let connected = Arc::new(AtomicBool::new(false));
     let fresh = Arc::new(AtomicBool::new(false));
     {
-        let (connected, fresh, client) = (connected.clone(), fresh.clone(), client.clone());
+        let (connected, fresh, client, state) = (connected.clone(), fresh.clone(), client.clone(), state.clone());
         let (broker_host, broker_port) = (mqtt_host.to_string(), mqtt_port);
         std::thread::spawn(move || {
             let mut backoff = apkaudio_contracts::broker_backoff::Backoff::new();
@@ -375,7 +408,9 @@ pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
                 match event {
                     rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) => {
                         println!("✅ [{TOKEN}] connected to {broker_host}:{broker_port}");
-                        let _ = client.try_publish(incoming("state"), rumqttc::QoS::AtLeastOnce, true, "online");
+                        for (topic, payload, retain) in &state {
+                            let _ = client.try_publish(topic.clone(), rumqttc::QoS::AtLeastOnce, *retain, payload.clone());
+                        }
                         let _ = client.try_subscribe(outgoing(exchange::LEAF_OPEN), rumqttc::QoS::AtLeastOnce);
                         fresh.store(true, Ordering::Relaxed);
                         connected.store(true, Ordering::Relaxed);
@@ -472,6 +507,22 @@ mod tests {
         assert!(Settings::from_ini(&INI.replace("= 2\n", "= 0\n"), |_| None).is_err());
         assert!(Settings::from_ini(&INI.replace("exchange_max_bytes = 4096", ""), |_| None).is_err());
         assert!(Settings::from_ini(&INI.replace("= 30000", "= 1000"), |_| None).is_err(), "default above the cap");
+    }
+
+    /// RP-10: the state said on connect is the contract's `listening`, on the
+    /// contract's topics and retain flags — never a free-text `online`.
+    #[test]
+    fn the_connect_state_is_a_contract_word() {
+        let s = Settings::from_ini(INI, |_| None).unwrap();
+        let state = agent_state_publications(&s);
+        let incoming_state = apkaudio_contracts::baremetal_io::module_incoming(TOKEN, "state").unwrap();
+        let said = state.iter().find(|(t, ..)| *t == incoming_state.0).expect("incoming/state is said");
+        assert_eq!(said.1, b"listening");
+        assert_eq!(said.2, incoming_state.1, "retain flag is the contract's");
+        assert!(apkaudio_contracts::agent_state::AgentState::parse("listening").is_some());
+        let agent_state = apkaudio_contracts::agent_state::agent_topic(TOKEN, "state").unwrap();
+        assert!(state.iter().any(|(t, p, _)| *t == agent_state && p == b"listening"));
+        assert!(state.iter().all(|(_, p, _)| p != b"online"));
     }
 
     #[test]
