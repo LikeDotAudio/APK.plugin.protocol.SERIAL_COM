@@ -47,9 +47,9 @@ use std::path::Path;
 use std::time::Duration;
 
 /// The outgoing leaf a request arrives on.
-pub const LEAF_OPEN: &str = "open";
+pub const LEAF_OPEN: &str = apkaudio_contracts::baremetal_io::LEAF_OPEN;
 /// The incoming leaf the exchange is published on.
-pub const LEAF_EXCHANGE: &str = "exchange";
+pub const LEAF_EXCHANGE: &str = apkaudio_contracts::baremetal_io::LEAF_EXCHANGE;
 
 /// How long and how much, from `config.ini`.
 #[derive(Debug, Clone, PartialEq)]

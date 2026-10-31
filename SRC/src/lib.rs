@@ -182,26 +182,37 @@ pub fn read_aliases(text: &str, keys: &[String]) -> BTreeMap<String, BTreeMap<St
 /// (and the space) become `_`; everything else in an identity is kept, so the
 /// topic still reads as the identity it came from.
 pub fn topic_segment(key: &str) -> String {
-    key.chars().map(|c| if matches!(c, '/' | '+' | '#' | ' ') { '_' } else { c }).collect()
+    // Every character the contract's address class refuses becomes `_`
+    // (`topics::is_address`: alphanumerics and `. _ : -`), so `module_port`
+    // accepts what this returns; the four MQTT characters and the space were
+    // the ones that occurred in practice.
+    key.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-') { c } else { '_' }).collect()
 }
 
 /// The mailbox leaves this agent owns beyond the runner's: `incoming/ports`,
-/// `incoming/port/{identity}`, `incoming/exchange` and `outgoing/open`.
-///
-/// STILL SPELLED HERE, AND ON PURPOSE UNTIL THE CONTRACT GROWS THEM (RP-07,
-/// LOOSE-sdk-plugin-serial-com): `apkaudio_contracts::baremetal_io` declares
-/// none of these leaves (`INCOMING_RETAINED` / `INCOMING_SAMPLED` /
-/// `OUTGOING_ONESHOT`), so `module_incoming`/`module_outgoing` refuse them, and
-/// `port/{identity}` is two levels whose identity keeps `:` (`dev:_dev_ttyS0`),
-/// which `topics::is_segment` refuses too. Every leaf the contract DOES declare
-/// (`state`, `detail`, `interface`) goes through it — see
-/// `agent_state_publications`.
-fn incoming(leaf: &str) -> String {
-    format!("APK.audio/System/Protocols/{TOKEN}/incoming/{leaf}")
+/// `incoming/port/{identity}`, `incoming/exchange` and `outgoing/open` — all
+/// declared by the contract now (`baremetal_io::LEAF_PORTS`, `LEAF_PORT` via
+/// `module_port`, `LEAF_EXCHANGE`, `LEAF_OPEN`; RP-07), and built only by it.
+/// The retain flag comes back with each topic; these return the topic, and the
+/// publish sites use the flag the contract states for that leaf.
+fn incoming(leaf: &str) -> (String, bool) {
+    apkaudio_contracts::baremetal_io::module_incoming(TOKEN, leaf).expect("a contract-declared incoming leaf")
 }
 
 fn outgoing(leaf: &str) -> String {
-    format!("APK.audio/System/Protocols/{TOKEN}/outgoing/{leaf}")
+    apkaudio_contracts::baremetal_io::module_outgoing(TOKEN, leaf).expect("a contract-declared outgoing leaf").0
+}
+
+/// `…/incoming/port/{identity}`, retained, or `None` (said once) when the
+/// identity is not a legal address even after [`topic_segment`].
+fn port_topic(key: &str) -> Option<String> {
+    match apkaudio_contracts::baremetal_io::module_port(TOKEN, &topic_segment(key)) {
+        Ok((topic, _retained)) => Some(topic),
+        Err(e) => {
+            eprintln!("⚠️  [{TOKEN}] port identity {key:?} is not a topic address ({e:?}) — not published");
+            None
+        }
+    }
 }
 
 /// One port's retained document. A `BTreeMap` so the keys come out sorted —
@@ -269,7 +280,9 @@ impl Watcher {
                         .unwrap_or_default();
                     println!("🔌 [{TOKEN}] {} — {what}", doc.get("device").and_then(Value::as_str).unwrap_or(key));
                 }
-                out.push((incoming(&format!("port/{}", topic_segment(key))), payload.clone().into_bytes()));
+                if let Some(topic) = port_topic(key) {
+                    out.push((topic, payload.clone().into_bytes()));
+                }
                 self.published.insert(key.clone(), payload);
             }
         }
@@ -277,7 +290,9 @@ impl Watcher {
             self.published.keys().filter(|k| !documents.iter().any(|(d, _)| d == *k)).cloned().collect();
         for key in gone {
             println!("🔌 [{TOKEN}] unplugged: {key}");
-            out.push((incoming(&format!("port/{}", topic_segment(&key))), Vec::new()));
+            if let Some(topic) = port_topic(&key) {
+                out.push((topic, Vec::new()));
+            }
             self.published.remove(&key);
         }
 
@@ -299,7 +314,7 @@ impl Watcher {
             BTreeMap::from([("host", json!(host)), ("count", json!(documents.len())), ("ports", json!(lines))]);
         let inventory = json!(inventory).to_string();
         if self.inventory.as_ref() != Some(&inventory) {
-            out.push((incoming("ports"), inventory.clone().into_bytes()));
+            out.push((incoming(apkaudio_contracts::baremetal_io::LEAF_PORTS).0, inventory.clone().into_bytes()));
             self.inventory = Some(inventory);
         }
         out
@@ -359,13 +374,15 @@ pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
         eprintln!("⚠️  [{TOKEN}] no aliases file at {} — ports go out undecorated", settings.aliases_file.display());
     }
 
-    // The client id serial_com.py used, so a broker ACL keyed on it still holds.
-    let mut options = rumqttc::MqttOptions::new(format!("APK_SerialCom_{host}"), mqtt_host, mqtt_port);
-    options.set_keep_alive(Duration::from_secs(30));
-    if let Some((username, password)) = apkaudio_contracts::broker_auth::credentials() {
-        options.set_credentials(username, password);
-    }
-    let (client, mut connection) = rumqttc::Client::new(options, 64);
+    // The runner's session constructor (W02: credentials, keep-alive,
+    // capacity). The client id serial_com.py used is kept, so a broker ACL
+    // keyed on it still holds.
+    let (client, mut connection) = apk_plugin_runner::session::Session::new(TOKEN, "agent")
+        .to(mqtt_host, mqtt_port)
+        .keep_alive(Duration::from_secs(30))
+        .capacity(64)
+        .with_client_id(format!("APK_SerialCom_{host}"))
+        .connect();
 
     // REQUESTS: the session thread hands each live `outgoing/open` to one
     // worker, so a slow instrument never stalls the broker session, and two
@@ -377,7 +394,8 @@ pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
             for payload in inbox {
                 let ports = sysfs::read_ports(&settings.roots);
                 let doc = exchange::answer(&payload, &ports, &settings.roots.dev, &settings.serial_settings, &settings.limits);
-                let _ = client.try_publish(incoming(exchange::LEAF_EXCHANGE), rumqttc::QoS::AtLeastOnce, false, doc.to_string());
+                let (topic, retain) = incoming(exchange::LEAF_EXCHANGE);
+                let _ = client.try_publish(topic, rumqttc::QoS::AtLeastOnce, retain, doc.to_string());
             }
         });
     }
@@ -422,7 +440,8 @@ pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
                             let body: serde_json::Value = serde_json::from_slice(&p.payload).unwrap_or_default();
                             let refused = json!({"id": body.get("id"), "port": body.get("port"), "ok": false,
                                                  "error": "busy: too many requests waiting; nothing was opened"});
-                            let _ = client.try_publish(incoming(exchange::LEAF_EXCHANGE), rumqttc::QoS::AtLeastOnce, false, refused.to_string());
+                            let (topic, retain) = incoming(exchange::LEAF_EXCHANGE);
+                            let _ = client.try_publish(topic, rumqttc::QoS::AtLeastOnce, retain, refused.to_string());
                         }
                     }
                     _ => {}
@@ -547,6 +566,20 @@ mod tests {
     fn a_topic_segment_keeps_the_identity_readable() {
         assert_eq!(topic_segment("dev:/dev/ttyS0"), "dev:_dev_ttyS0");
         assert_eq!(topic_segment("usb:067b:23a3:A B#+"), "usb:067b:23a3:A_B__");
+        assert!(apkaudio_contracts::topics::is_address(&topic_segment("by-id:usb-Prolific(R)_Ctl@if00")));
+    }
+
+    /// RP-07: the four mailbox leaves are the contract's, at the spelling and
+    /// retain flags this agent always used.
+    #[test]
+    fn the_mailbox_leaves_are_the_contracts() {
+        let base = "APK.audio/System/Protocols/serial_com";
+        assert_eq!(incoming(apkaudio_contracts::baremetal_io::LEAF_PORTS), (format!("{base}/incoming/ports"), true));
+        assert_eq!(incoming(exchange::LEAF_EXCHANGE), (format!("{base}/incoming/exchange"), false));
+        assert_eq!(outgoing(exchange::LEAF_OPEN), format!("{base}/outgoing/open"));
+        assert_eq!(port_topic("dev:/dev/ttyS0").unwrap(), format!("{base}/incoming/port/dev:_dev_ttyS0"));
+        assert_eq!(exchange::LEAF_EXCHANGE, apkaudio_contracts::baremetal_io::LEAF_EXCHANGE);
+        assert_eq!(exchange::LEAF_OPEN, apkaudio_contracts::baremetal_io::LEAF_OPEN);
     }
 
     #[test]

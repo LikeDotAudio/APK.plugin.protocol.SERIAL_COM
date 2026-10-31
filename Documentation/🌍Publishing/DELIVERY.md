@@ -44,4 +44,8 @@ root.
 - **Launcher key published** — the service carries `audio.apk.launcher: "serial_com"` (`Docker/docker-compose.yml`) and `launcher_key::the_launcher_key_is_the_service_and_the_token` fails when the service name, the label and `TOKEN` disagree. The engine reading the label instead of its `SERVICE` constant is DISCOVERY.Engine's change (handoff filed).
 - **CI pinned** — `.github/workflows/ci.yml` → `plugin-ci.yml@sdk-v0.5`.
 - **RP-10 connect state** (from the SDK/contracts audit) — already delivered by commit ea57358 (`listening` from the contract, not free-text `online`).
-- **Compose `extends` and volumes block** — Kept by design: the plugin-base design and compose's rule that top-level volumes do not travel through `extends` (written in the audit, finding 8).
+- **RP-07 mailbox leaves from the contract** (SDK/contracts audit, round 3) — `incoming()`/`outgoing()`/`port_topic()` in `src/lib.rs` now call `baremetal_io::module_incoming`/`module_outgoing`/`module_port` with the contract's `LEAF_PORTS`, `LEAF_EXCHANGE`, `LEAF_OPEN` (W01); the retain flag published is the contract's; `exchange::LEAF_*` are the contract constants; `topic_segment` maps every non-address character to `_` so `module_port` accepts it. Test `the_mailbox_leaves_are_the_contracts` pins the spellings and flags (unchanged on the wire).
+- **SDK bus session** — `run_agent` builds its client with `apk_plugin_runner::session::Session` (W02: credentials, keep-alive, capacity), keeping the `APK_SerialCom_<host>` client id for broker ACLs; the backoff loop is the contract's `broker_backoff::step`.
+- **Shared plugin volumes** — the top-level `volumes:` copy is gone; `Docker/docker-compose.yml` `include:`s `DISCOVERY.Engine/Docker/plugin-volumes.yml` (W02). Verified: `docker compose config` byte-identical before/after; the engine aggregator still parses.
+
+Verified (round 3): `cargo test -p apkaudio-serial-com` in `DISCOVERY.Engine/SRC` — 30 pass.
