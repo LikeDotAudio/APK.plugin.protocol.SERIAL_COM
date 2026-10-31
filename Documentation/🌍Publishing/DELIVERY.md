@@ -37,6 +37,7 @@ root.
 * `aliases.ini` is edited by hand on the node; there is no UI that writes it.
 * No UI sends an `outgoing/open` request yet; it is asked from the bus (`mosquitto_pub`) or by another plugin.
 * No pin ships: `APK_SERIAL_SETTINGS` is set on the host by whoever knows a port's settings.
+- **PLAN-3426.01's bench proof runs on the machine the meters are cabled to, not APK-Shop.** With the four HP 34401A USB-serial adapters plugged in and one pinned in `APK_SERIAL_SETTINGS`, an `outgoing/open` naming one meter by its `/dev/serial/by-id` name must return that meter's `*IDN?` while the other three stay quiet (`SRC/src/exchange.rs`). On 2026-10-31 the meters were on another host (owner), and APK-Shop has no `/dev/ttyUSB*`. The udev rule `host/99-apk-serial-nohupcl.rules` is installed on APK-Shop; install it on that host too. (Was roadmap loose end LOOSE-serial-bench-idn.)
 
 ## Delivered from the 2026-10-30 audit
 - **Plugin CI compose step** — SDK `sdk-v0.7` ships `docker/plugin-volumes.yml`; CI and Cargo pin `sdk-v0.7`.
