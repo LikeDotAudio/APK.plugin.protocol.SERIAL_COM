@@ -33,7 +33,6 @@ Score key: 3 meets the standard · 2 minor gaps · 1 significant gaps · 0 absen
 2. GOOD — topics are built by `incoming()`/`outgoing()` in [SRC/src/lib.rs](../../SRC/src/lib.rs); the watch never opens a port, and an exchange without settings is refused rather than laddered ([SRC/config.ini](../../SRC/config.ini)).
 4. **Tag request: `serial-com-v0.1.0`** — crate `0.1.0` is untagged; the coordinator tags.
 
-5. **SDK `sdk-v0.6` pinned and green standalone** for cargo (30 tests from a `git archive` tree); the compose step of plugin CI still waits on the SDK carrying `docker/plugin-volumes.yml` (Waiting on owner, next SDK publish).
 6. Kept by design — compose `extends` by sibling path: the plugin-base design (plugin CI places the file where it looks).
 
 Delivered findings are recorded in [🌍Publishing/DELIVERY.md](../%F0%9F%8C%8DPublishing/DELIVERY.md).

@@ -3,8 +3,6 @@
 What this repo should change to meet the standard, most valuable first. Source: [🔍Audits/ARCHITECTURE-AUDIT.md](../%F0%9F%94%8DAudits/ARCHITECTURE-AUDIT.md).
 ← [Roadmap](INDEX.md)
 
-| # | Improvement | Category | Effort (S/M/L) | Evidence |
-|---|---|---|---|---|
-| 3 | Plugin CI step 4 (`docker compose config`) needs `docker/plugin-volumes.yml` in the SDK: `sdk-v0.6` ships only `plugin-base.yml`. **Waiting on owner: the next SDK publish** (root publish_sdk.py copies it — W02 handoff). | Change management | S | Docker/docker-compose.yml `include:` |
 
 Delivered items: see [🌍Publishing/DELIVERY.md](../%F0%9F%8C%8DPublishing/DELIVERY.md).
+All audit items delivered — see [🌍Publishing/DELIVERY.md](../%F0%9F%8C%8DPublishing/DELIVERY.md).

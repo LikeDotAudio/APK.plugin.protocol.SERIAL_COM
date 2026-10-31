@@ -39,6 +39,7 @@ root.
 * No pin ships: `APK_SERIAL_SETTINGS` is set on the host by whoever knows a port's settings.
 
 ## Delivered from the 2026-10-30 audit
+- **Plugin CI compose step** — SDK `sdk-v0.7` ships `docker/plugin-volumes.yml`; CI and Cargo pin `sdk-v0.7`.
 - **GitHub remote renamed** — `APK.plugin.protocol.RS232` → `APK.plugin.protocol.SERIAL_COM` (GitHub keeps a redirect) on 2026-10-31 with the owner's go-ahead; local origin updated; root `.gitmodules` URL update handed to the root owner.
 - **Release tag `serial-com-v0.1.0`** — pushed 2026-10-31 with the owner's go-ahead.
 
