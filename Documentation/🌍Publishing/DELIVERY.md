@@ -59,3 +59,6 @@ Verified (round 3): `cargo test -p apkaudio-serial-com` in `DISCOVERY.Engine/SRC
 
 - **First-open DTR edge absorbed at plug-in (LOOSE-serial-first-open-dtr)** — `host/99-apk-serial-nohupcl.rules` runs `stty -F /dev/%k -hupcl` as a ttyUSB/ttyACM appears, while the board is resetting from power anyway, so DTR stays up and the plugin's first open finds no edge; onboard UARTs are left alone. README and PRINCIPLES say how to install it (`a3deb7d`). Verified: `udevadm verify` 1 passed; `stty -hupcl` clears `HUPCL` on a pty. Not installed by anything (see Not automated). Measured 2026-10-31: `cargo test --manifest-path PODS/POD.THICK/PLUGINS/PLUGIN.SERIAL_COM/SRC/Cargo.toml` 30 pass (`sdk-v0.7`).
 - **SDK `sdk-v0.9`** (PLAN-3432.01) — `SRC/Cargo.toml` takes the SDK at `tag = "sdk-v0.9"`; `.github/workflows/ci.yml` calls `plugin-ci.yml@sdk-v0.9`. Verified 2026-10-31: the tree alone (`git archive`, no `.cargo` patch) against GitHub, `cargo test --workspace --locked` in `SRC` — 30 pass; one `apkaudio-contracts` in the lock.
+
+## Releases
+- **Released `2.0.0`, tag `v2.0.0`** (2026-11-01, ROAD-3452, the owner's V2) — on `sdk-v2.0` (contracts 2.0.0); every manifest says 2.0.0; GitHub release `v2.0.0`.
