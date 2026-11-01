@@ -1,0 +1,35 @@
+# Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+# MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+#
+# WHAT THIS AGENT IS, compiled into apk-serial-com by `manifest = "agent.toml"`
+# in src/bin/apk-serial-com.rs (apkaudio_contracts::embedded_manifest!,
+# ROAD-3472 / ROAD-3478). Not read at run time: the image carries the binary,
+# not this file. `apk-serial-com-list`, the hand tool beside it, declares nothing.
+
+[agent]
+name = "serial_com"
+kind = "service"
+title = "Serial ports on the bus"
+status = "live"
+summary = "Watches the host's serial ports through sysfs (never opening one) and publishes the inventory and one retained document per port; opens a port only for an explicit outgoing/open exchange request."
+
+[telemetry]
+# GET /status and GET /telemetry on 127.0.0.1:8214 (host networking, so this
+# is the node's loopback and NODE.BareMetal's supervisor reads it).
+# WHAT COUNTS AS A PACKET: this agent never opens a port to watch it, so what
+# it takes in is the kernel's view — one successful read_dir of
+# <sysfs_root>/class/tty (sysfs.rs::read_ports) is one packet, with ports in
+# it or none. That happens once per watch pass (every interval_s, while the
+# broker is connected) and once per exchange request. An unreadable sysfs
+# counts nothing, so `running` with 0 packets means the watch cannot see
+# sysfs. `serving` after the first read. APK_TELEMETRY_PORT moves it; 0
+# turns it off.
+port = 8214
+
+[config]
+# Every key of config.ini's [serial_com] that code reads: interval_s,
+# sysfs_root, dev_root, aliases_file, decoration_keys, serial_settings and the
+# three exchange_* limits by Settings::load (src/lib.rs); raise by
+# apk-plugin-runner (module_raise). A key added there and not here is counted
+# in `unread_config_keys`.
+reads = ["raise", "interval_s", "sysfs_root", "dev_root", "aliases_file", "decoration_keys", "serial_settings", "exchange_timeout_ms", "exchange_timeout_max_ms", "exchange_max_bytes"]

@@ -366,6 +366,7 @@ pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
             // Returning is a failure the runner turns into a restart, and a
             // restart will not fix a config — but it is loud, which is the point.
             eprintln!("🛑 [{TOKEN}] {why}");
+            apk_plugin_runner::loopback::fatal(why);
             return;
         }
     };
@@ -395,7 +396,9 @@ pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
                 let ports = sysfs::read_ports(&settings.roots);
                 let doc = exchange::answer(&payload, &ports, &settings.roots.dev, &settings.serial_settings, &settings.limits);
                 let (topic, retain) = incoming(exchange::LEAF_EXCHANGE);
-                let _ = client.try_publish(topic, rumqttc::QoS::AtLeastOnce, retain, doc.to_string());
+                apk_plugin_runner::loopback::published(
+                    client.try_publish(topic, rumqttc::QoS::AtLeastOnce, retain, doc.to_string()).is_ok(),
+                );
             }
         });
     }
@@ -427,7 +430,9 @@ pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
                     rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)) => {
                         println!("✅ [{TOKEN}] connected to {broker_host}:{broker_port}");
                         for (topic, payload, retain) in &state {
-                            let _ = client.try_publish(topic.clone(), rumqttc::QoS::AtLeastOnce, *retain, payload.clone());
+                            apk_plugin_runner::loopback::published(
+                                client.try_publish(topic.clone(), rumqttc::QoS::AtLeastOnce, *retain, payload.clone()).is_ok(),
+                            );
                         }
                         let _ = client.try_subscribe(outgoing(exchange::LEAF_OPEN), rumqttc::QoS::AtLeastOnce);
                         fresh.store(true, Ordering::Relaxed);
@@ -441,7 +446,9 @@ pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
                             let refused = json!({"id": body.get("id"), "port": body.get("port"), "ok": false,
                                                  "error": "busy: too many requests waiting; nothing was opened"});
                             let (topic, retain) = incoming(exchange::LEAF_EXCHANGE);
-                            let _ = client.try_publish(topic, rumqttc::QoS::AtLeastOnce, retain, refused.to_string());
+                            apk_plugin_runner::loopback::published(
+                                client.try_publish(topic, rumqttc::QoS::AtLeastOnce, retain, refused.to_string()).is_ok(),
+                            );
                         }
                     }
                     _ => {}
@@ -464,7 +471,9 @@ pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
         }
         if connected.load(Ordering::Relaxed) {
             for (topic, payload) in watcher.pass(&survey(&settings, &host), &host) {
-                if client.try_publish(topic, rumqttc::QoS::AtLeastOnce, true, payload).is_err() {
+                if !apk_plugin_runner::loopback::published(
+                    client.try_publish(topic, rumqttc::QoS::AtLeastOnce, true, payload).is_ok(),
+                ) {
                     // A full queue: nothing is known to be said, so say it all next pass.
                     watcher.forget();
                     break;
@@ -478,6 +487,18 @@ pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The manifest the binary compiles in parses, declares the loopback port
+    /// and lists every key of config.ini's [serial_com] as read (ROAD-3478).
+    #[test]
+    fn the_compiled_in_manifest_parses_and_reads_every_config_key() {
+        let manifest = apkaudio_contracts::embedded_manifest!().expect("agent.toml parses");
+        assert_eq!(manifest.name, "serial_com");
+        assert_eq!(manifest.telemetry_port, 8214);
+        let config = apk_plugin_runner::ini_to_json(include_str!("../config.ini"));
+        let keys: Vec<&str> = config["serial_com"].as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(manifest.unread_config_keys(keys), Some(0), "a [serial_com] key nothing reads");
+    }
 
     const INI: &str = "[serial_com]\ninterval_s = 2\nsysfs_root = /sys\ndev_root = /host-dev\n\
                        aliases_file = /etc/aliases.ini\ndecoration_keys = alias, emoji, baud\n\

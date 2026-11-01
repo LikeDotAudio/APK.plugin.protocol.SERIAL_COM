@@ -143,6 +143,11 @@ pub fn read_ports(roots: &Roots) -> Vec<Port> {
     let Ok(entries) = fs::read_dir(&class_dir) else {
         return Vec::new();
     };
+    // OBSERVATION, counted for the loopback telemetry (ROAD-3478): this agent
+    // never opens a port, so what it "receives" is the kernel's tty class —
+    // one successful read of <sysfs>/class/tty is one packet, ports in it or
+    // not. An unreadable sysfs counts nothing.
+    apk_plugin_runner::loopback::packet_received();
     // The walk up from a port stops at the sysfs root: above it is the
     // container's filesystem (or a test's tempdir), not the kernel's tree.
     let sys_top = fs::canonicalize(&roots.sys).unwrap_or_else(|_| roots.sys.clone());
