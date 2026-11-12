@@ -4,13 +4,13 @@ Is `PLUGIN.SERIAL_COM` deployed? Written by `.apk.scripts/smoke.py` from the mod
 
 ← [Wiki home](../README.md)
 
-**✅ PASS** — 2/2 checks, since 2026-10-30 12:51 EDT
+**✅ PASS** — 2/2 checks, since 2026-11-12 00:15 EST
 
 | Check | Target | Result | Detail |
 |---|---|---|---|
-| pushed | [APK.plugin.protocol.RS232](https://github.com/LikeDotAudio/APK.plugin.protocol.RS232.git) | ✅ | HEAD is on origin |
+| pushed | [APK.plugin.protocol.SERIAL_COM](https://github.com/LikeDotAudio/APK.plugin.protocol.SERIAL_COM.git) | ✅ | HEAD is on origin |
 | container | `Plugin-SERIAL_COM` | ✅ | running, healthy |
 
 Re-run: `python3 .apk.scripts/smoke.py PODS/POD.THICK/PLUGINS/PLUGIN.SERIAL_COM`
 
-<!-- smoke:sig 8bf3c28ff038 since 2026-10-30 12:51 EDT -->
+<!-- smoke:sig 8e0a14e8c8b9 since 2026-11-12 00:15 EST -->
