@@ -79,7 +79,7 @@ pub fn pinned(spec: &str, port: &Port) -> Option<LineSettings> {
     let serial = port.usb.as_ref().and_then(|u| u.serial_number.as_deref()).unwrap_or("");
     let pins = apkaudio_contracts::serial_settings::SerialPins::parse(spec);
     for bad in &pins.rejected {
-        eprintln!("🛑 [{}] APK_SERIAL_SETTINGS: cannot read `{}` — ignored", crate::TOKEN, bad);
+        apk_plugin_runner::elog!(error, "🛑 [{}] APK_SERIAL_SETTINGS: cannot read `{}` — ignored", crate::TOKEN, bad);
     }
     pins.for_port(&port.name, serial)
 }
@@ -236,7 +236,7 @@ pub fn answer(payload: &[u8], ports: &[Port], dev_root: &Path, pins: &str, limit
             doc
         }
         Err(why) => {
-            eprintln!("🛑 [{}] open on request: {} — {why}", crate::TOKEN, port.identity);
+            apk_plugin_runner::elog!(error, "🛑 [{}] open on request: {} — {why}", crate::TOKEN, port.identity);
             refuse(doc, why)
         }
     }

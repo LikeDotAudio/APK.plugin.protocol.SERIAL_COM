@@ -97,7 +97,7 @@ impl Settings {
     pub fn load() -> Result<Self, String> {
         let text = match std::env::var("APK_PLUGIN_CONFIG") {
             Ok(path) => std::fs::read_to_string(&path).unwrap_or_else(|e| {
-                eprintln!("🛑 [{TOKEN}] APK_PLUGIN_CONFIG={path} did not read ({e}); using the compiled-in config.ini");
+                apk_plugin_runner::elog!(error, "🛑 [{TOKEN}] APK_PLUGIN_CONFIG={path} did not read ({e}); using the compiled-in config.ini");
                 CONFIG_INI.to_string()
             }),
             Err(_) => CONFIG_INI.to_string(),
@@ -209,7 +209,7 @@ fn port_topic(key: &str) -> Option<String> {
     match apkaudio_contracts::baremetal_io::module_port(TOKEN, &topic_segment(key)) {
         Ok((topic, _retained)) => Some(topic),
         Err(e) => {
-            eprintln!("⚠️  [{TOKEN}] port identity {key:?} is not a topic address ({e:?}) — not published");
+            apk_plugin_runner::elog!(warn, "⚠️  [{TOKEN}] port identity {key:?} is not a topic address ({e:?}) — not published");
             None
         }
     }
@@ -352,7 +352,7 @@ pub fn agent_state_publications(settings: &Settings) -> Vec<(String, Vec<u8>, bo
     match apkaudio_contracts::agent_state::AgentReport::listening(TOKEN, &detail).and_then(|r| r.publications()) {
         Ok(entries) => entries,
         Err(e) => {
-            eprintln!("⚠️  [{TOKEN}] agent state not publishable: {e:?}");
+            apk_plugin_runner::elog!(warn, "⚠️  [{TOKEN}] agent state not publishable: {e:?}");
             Vec::new()
         }
     }
@@ -365,14 +365,14 @@ pub fn run_agent(mqtt_host: &str, mqtt_port: u16) {
         Err(why) => {
             // Returning is a failure the runner turns into a restart, and a
             // restart will not fix a config — but it is loud, which is the point.
-            eprintln!("🛑 [{TOKEN}] {why}");
+            apk_plugin_runner::elog!(error, "🛑 [{TOKEN}] {why}");
             apk_plugin_runner::loopback::fatal(why);
             return;
         }
     };
     let host = host_name();
     if !settings.aliases_file.is_file() {
-        eprintln!("⚠️  [{TOKEN}] no aliases file at {} — ports go out undecorated", settings.aliases_file.display());
+        apk_plugin_runner::elog!(warn, "⚠️  [{TOKEN}] no aliases file at {} — ports go out undecorated", settings.aliases_file.display());
     }
 
     // The runner's session constructor (W02: credentials, keep-alive,
