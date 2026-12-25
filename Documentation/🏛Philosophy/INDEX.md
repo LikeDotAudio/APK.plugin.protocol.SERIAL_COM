@@ -7,5 +7,6 @@ The principles this code keeps, each pointed at the code that keeps it.
 <!-- wiki:index -->
 | Page | What |
 |---|---|
+| [CHARACTER.md](CHARACTER.md) | The character of PLUGIN.SERIAL_COM |
 | [PRINCIPLES.md](PRINCIPLES.md) | Principles PLUGIN.SERIAL_COM keeps |
 <!-- /wiki:index -->
